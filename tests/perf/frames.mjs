@@ -9,7 +9,7 @@ import { chromium } from '@playwright/test'
 const events = Number(process.argv[2] ?? 2000)
 const throttle = Number(process.argv[3] ?? 1)
 const budgets = JSON.parse(readFileSync(new URL('./budgets.json', import.meta.url), 'utf8'))
-const url = process.env.ALMANAC_URL ?? 'http://localhost:4320/'
+const url = process.env.DAYMARK_URL ?? 'http://localhost:4320/'
 
 const browser = await chromium.launch({ channel: 'chrome' })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
@@ -25,7 +25,7 @@ await page.addInitScript(() => {
 })
 await page.goto(`${url}?stress=${events}`)
 await page.waitForSelector('[data-testid=grid] [role=group] button')
-const dataReady = await page.evaluate(() => performance.getEntriesByName('almanac:data-ready')[0]?.startTime ?? -1)
+const dataReady = await page.evaluate(() => performance.getEntriesByName('daymark:data-ready')[0]?.startTime ?? -1)
 const blocks = await page.locator('[data-testid=grid] [role=group] button').count()
 await page.waitForTimeout(1500)
 await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle })

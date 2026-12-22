@@ -33,7 +33,7 @@ const APPS: [RegExp, string][] = [
   [/proton/i, 'Proton Calendar'],
   [/fastmail|cyrus/i, 'Fastmail'],
   [/mozilla|thunderbird/i, 'Thunderbird'],
-  [/almanac/i, 'Almanac'],
+  [/daymark/i, 'Daymark'],
 ]
 
 export function detectApp(prodId: string | undefined): string {
@@ -144,7 +144,7 @@ export function parseIcs(text: string, fallbackTz: string): ParsedCalendar {
       if (allDay && Temporal.PlainDate.compare(endStr, startStr) <= 0) endStr = Temporal.PlainDate.from(startStr).add({ days: 1 }).toString()
       if (!allDay && Temporal.PlainDateTime.compare(endStr, startStr) < 0) endStr = startStr
 
-      const uid = String(ve.getFirstPropertyValue('uid') ?? `almanac-${crypto.randomUUID()}`)
+      const uid = String(ve.getFirstPropertyValue('uid') ?? `daymark-${crypto.randomUUID()}`)
       const ridProp = ve.getFirstProperty('recurrence-id')
       const recurrenceId = ridProp ? (inEventZone(ridProp, ridProp.getFirstValue() as ITime, tz, allDay) ?? undefined) : undefined
       const dedupe = `${uid}|${recurrenceId ?? ''}`
@@ -329,7 +329,7 @@ export function vtimezone(tz: string, fromYear: number, toYear: number): string[
 }
 
 export function exportIcs(calendars: CalendarRow[], events: EventRow[], now = Date.now()): string {
-  const out = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Almanac//Almanac Calendar//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH']
+  const out = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Daymark//Daymark Calendar//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH']
   if (calendars.length === 1) out.push(`X-WR-CALNAME:${escapeText(calendars[0].name)}`)
 
   const years = new Map<string, [number, number]>()

@@ -33,7 +33,7 @@ export function applyTheme(animate = false) {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
   if (animate && doc.startViewTransition && !reduce) doc.startViewTransition(write)
   else write()
-  localStorage.setItem('almanac:theme-cache', JSON.stringify({ css, mode, themeColor: theme.meta.themeColor }))
+  localStorage.setItem('daymark:theme-cache', JSON.stringify({ css, mode, themeColor: theme.meta.themeColor }))
 }
 
 export function startTheme() {

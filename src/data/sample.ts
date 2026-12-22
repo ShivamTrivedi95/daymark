@@ -61,7 +61,7 @@ export function sampleData(today: PlainDate, tz: string): { calendars: CalendarR
     const allDay = d.allDay ?? false
     const row: EventRow = {
       id: `sample-${i}`,
-      uid: `sample-${i}@almanac`,
+      uid: `sample-${i}@daymark`,
       calendarId: d.calendarId,
       title: d.title,
       location: d.location,

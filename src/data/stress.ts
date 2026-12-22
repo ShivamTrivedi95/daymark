@@ -22,7 +22,7 @@ export function stressData(today: PlainDate, tz: string, count: number): { calen
     const endMin = Math.min(startMin + len, 24 * 60 - 1)
     const wall = (m: number) => `${date}T${pad(Math.floor(m / 60))}:${pad(m % 60)}:00`
     const row: EventRow = {
-      id: `stress-${i}`, uid: `stress-${i}@almanac`, calendarId: calendars[i % calendars.length].id, title: `Event ${i + 1}`,
+      id: `stress-${i}`, uid: `stress-${i}@daymark`, calendarId: calendars[i % calendars.length].id, title: `Event ${i + 1}`,
       allDay: false, start: wall(startMin), end: wall(endMin), tz, status: 'confirmed', busy: rand() > 0.15,
       rangeStart: 0, rangeEnd: 0, createdAt: now, updatedAt: now,
     }

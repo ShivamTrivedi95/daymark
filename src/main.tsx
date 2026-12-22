@@ -24,7 +24,7 @@ async function seed() {
 }
 await seed()
 
-performance.mark('almanac:data-ready')
+performance.mark('daymark:data-ready')
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

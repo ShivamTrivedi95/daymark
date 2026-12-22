@@ -1,10 +1,12 @@
-# Almanac
+# Daymark
 
 **A calendar that feels instant. Bring your calendars from any app; everything stays in your browser.**
 
+*A daymark is a beacon sailors steer by in daylight. This one is for steering your days.*
+
 > Early days: this is phase 0 of 4. The week view, themes and the engine underneath are in place. Creating and editing events comes next.
 
-**[Try it live](https://shivamtrivedi95.github.io/almanac/)**
+**[Try it live](https://shivamtrivedi95.github.io/daymark/)**
 
 It opens on a sample week built around today, so you can look around straight away. There is no account, no server and no tracking.
 

@@ -19,7 +19,7 @@ export type Settings = {
   workEnd: number
 }
 
-const KEY = 'almanac:settings'
+const KEY = 'daymark:settings'
 
 function localeDefaults(): Pick<Settings, 'firstDay' | 'hour12'> {
   try {

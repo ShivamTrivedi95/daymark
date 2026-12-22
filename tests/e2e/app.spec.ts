@@ -10,7 +10,7 @@ const SIZES: [number, number, string][] = [
 ]
 
 async function open(page: Page, mode: 'light' | 'dark' = 'dark') {
-  await page.addInitScript((m) => localStorage.setItem('almanac:settings', JSON.stringify({ mode: m, firstDay: 1, hour12: true })), mode)
+  await page.addInitScript((m) => localStorage.setItem('daymark:settings', JSON.stringify({ mode: m, firstDay: 1, hour12: true })), mode)
   await page.goto('/')
   await page.getByTestId('grid').locator('[role=group] button').first().waitFor()
 }

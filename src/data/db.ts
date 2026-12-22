@@ -11,12 +11,12 @@ import type { EventColor } from '../theme/engine'
 
 export type SettingRow = { key: string; value: unknown }
 
-export class AlmanacDB extends Dexie {
+export class DaymarkDB extends Dexie {
   calendars!: EntityTable<CalendarRow, 'id'>
   events!: EntityTable<EventRow, 'id'>
   settings!: EntityTable<SettingRow, 'key'>
 
-  constructor(name = 'almanac') {
+  constructor(name = 'daymark') {
     super(name)
     this.version(1).stores({
       calendars: 'id, order',
@@ -28,13 +28,13 @@ export class AlmanacDB extends Dexie {
 
 /** /?stress=N opens a separate, throwaway database for performance runs. */
 export const stressCount = typeof location === 'undefined' ? 0 : Number(new URLSearchParams(location.search).get('stress') ?? 0)
-export const db = new AlmanacDB(stressCount ? 'almanac-stress' : 'almanac')
+export const db = new DaymarkDB(stressCount ? 'daymark-stress' : 'daymark')
 
 /**
  * Rows that can appear in [from, to), plus every edited repeat of the series among them, because an
  * edit moved out of the range still has to hide the repeat it replaced.
  */
-export async function rowsInRange(database: AlmanacDB, from: number, to: number): Promise<EventRow[]> {
+export async function rowsInRange(database: DaymarkDB, from: number, to: number): Promise<EventRow[]> {
   const hits = await database.events.where('rangeStart').below(to).and((e) => e.rangeEnd > from).toArray()
   const seriesUids = [...new Set(hits.filter((e) => e.rrule).map((e) => e.uid))]
   if (!seriesUids.length) return hits
@@ -50,7 +50,7 @@ export type ImportResult = { calendarId: string; added: number; skipped: number 
  * so importing the same export twice changes nothing.
  */
 export async function importCalendar(
-  database: AlmanacDB,
+  database: DaymarkDB,
   parsed: ParsedCalendar,
   target: { calendarId: string } | { name: string; color: EventColor },
   fileName: string,

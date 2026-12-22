@@ -12,7 +12,7 @@ export function Sidebar({ calendars, today, visible, firstDay, onPick, narrow }:
     <nav aria-label="Calendars" className={`flex h-full flex-col gap-5 bg-surface pb-3 pt-3 ${narrow ? 'w-56' : 'w-64'}`}>
       <div className="flex h-8 items-center gap-2 px-4">
         <Logo />
-        <span className="text-sm font-semibold tracking-tight">Almanac</span>
+        <span className="text-sm font-semibold tracking-tight">Daymark</span>
       </div>
       <MiniMonth today={today} visible={visible} firstDay={firstDay} onPick={onPick} />
       <section className="px-3">

@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { AlmanacDB, importCalendar, rowsInRange } from '../src/data/db'
+import { DaymarkDB, importCalendar, rowsInRange } from '../src/data/db'
 import { sampleData } from '../src/data/sample'
 import { parseIcs } from '../src/engine/ics'
 import { expand } from '../src/engine/recurrence'
@@ -12,7 +12,7 @@ const LON = 'Europe/London'
 
 describe('storage', () => {
   it('imports a file once, however many times it is dropped in', async () => {
-    const db = new AlmanacDB('t1')
+    const db = new DaymarkDB('t1')
     const parsed = parseIcs(readFileSync('tests/fixtures/google.ics', 'utf8'), LON)
     const first = await importCalendar(db, parsed, { name: 'Work', color: 'blue' }, 'google.ics')
     expect(first.added).toBe(parsed.events.length)
@@ -22,7 +22,7 @@ describe('storage', () => {
   })
 
   it('reads only what a week needs, but keeps edits that moved out of it', async () => {
-    const db = new AlmanacDB('t2')
+    const db = new DaymarkDB('t2')
     const parsed = parseIcs(readFileSync('tests/fixtures/google.ics', 'utf8'), LON)
     await importCalendar(db, parsed, { name: 'Work', color: 'blue' }, 'google.ics')
     // The week of 14 Dec: the cancelled repeat on the 18th must still hide that day's standup.

@@ -7,7 +7,7 @@
     <meta name="description" content="A calendar that feels instant. Bring your calendars from any app; everything stays in your browser." />
     <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#fdfcfc" />
-    <title>Almanac</title>
+    <title>Daymark</title>
     <style>
       /* First visit only, before the theme engine has run once. */
       html:not([style]) { background: #fdfcfc; }
@@ -17,7 +17,7 @@
       // The last theme, applied before first paint, so a dark theme never flashes white.
       ;(function () {
         try {
-          var t = JSON.parse(localStorage.getItem('almanac:theme-cache'))
+          var t = JSON.parse(localStorage.getItem('daymark:theme-cache'))
           if (t && t.css) {
             var d = document.documentElement
             d.setAttribute('style', t.css)

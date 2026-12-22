@@ -106,7 +106,7 @@ describe('export', () => {
       const a = load(f)
       const text = exportIcs([{ id: 'c', name: a.name ?? 'Calendar', color: 'blue', visible: true, order: 0, createdAt: 0 }], rows(a.events))
       const b = parseIcs(text, LON)
-      expect(b.app).toBe('Almanac')
+      expect(b.app).toBe('Daymark')
       const from = wallToMs('2026-01-01T00:00:00', LON)
       const to = wallToMs('2028-01-01T00:00:00', LON)
       const sig = (evs: ImportedEvent[]) =>
