@@ -1,0 +1,2 @@
+# Calendar fixtures keep their original line endings: some test CRLF on purpose.
+*.ics -text
