@@ -1,12 +1,15 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { layoutDay, layoutSpans } from '../engine/layout'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { layoutDay, layoutSpans, type Placed } from '../engine/layout'
 import type { CalendarRow, Occurrence } from '../engine/model'
-import { dateSpanOverlaps, dayBounds, isWeekend, segmentOnDay, wallMinutes, type PlainDate } from '../engine/time'
+import { dateSpanOverlaps, dayBounds, isWeekend, segmentOnDay, wallMinutes, type DaySegment, type PlainDate } from '../engine/time'
 import type { EventColor } from '../theme/engine'
 import { Temporal } from '../lib/temporal'
 import { fullDate, hourLabel, time, timeRange, weekday, zoneLabel } from './format'
+import { msToDate } from '../engine/time'
 import { useNow } from './hooks'
-import { EventDetails } from './EventDetails'
+import type { DraftInit } from './EventPanel'
+import { keyboardMove, useGridDrag } from './gridDrag'
+import { deleteOccurrence, moveOccurrence } from '../data/mutations'
 import { Repeat } from './icons'
 
 /*
@@ -27,23 +30,64 @@ type Props = {
   /** Which way the last navigation went, for the slide. */
   direction: number
   compact: boolean
+  onOpen: (o: Occurrence, el: HTMLElement) => void
+  onEdit: (o: Occurrence, el: HTMLElement) => void
+  /** A new event: drawn by dragging, or a click on empty time (`tap`). */
+  onCreate: (init: DraftInit, tap?: boolean, el?: HTMLElement) => void
+  /** The new event being edited, drawn where it will land. */
+  draft: DraftInit | null
+  draftRef: (el: HTMLElement | null) => void
 }
 
 /** Shortest drawn block, in minutes of grid. Layout uses the same number so short events never hide others. */
 const MIN_MINUTES = 20
 const MAX_ALLDAY_ROWS = 3
+/**
+ * Blocks mounted per commit. A normal week fits in one; a packed one (the 2,000-event stress week) is drawn
+ * nearest-first in chunks, one per task, so the browser can paint and answer input between them.
+ */
+const CHUNK = 120
 
 export function WeekGrid(p: Props) {
   const { days, tz } = p
   const scroller = useRef<HTMLDivElement>(null)
   const columns = useRef<HTMLDivElement>(null)
   const now = useNow()
-  const [open, setOpen] = useState<Occurrence | null>(null)
-  const trigger = useRef<HTMLElement | null>(null)
-  const onOpen = useCallback((o: Occurrence, el: HTMLElement) => {
-    trigger.current = el
-    setOpen(o)
-  }, [])
+  const byKey = useMemo(() => new Map(p.occurrences.map((o) => [o.key, o])), [p.occurrences])
+  const { onCreate, onOpen: open, onEdit } = p
+  const drag = useGridDrag({
+    scroller,
+    days,
+    tz,
+    byKey,
+    onMove: (o, start, end, copy) => void moveOccurrence(o, start, end, tz, { copy }),
+    onCreate: (start, end) => onCreate({ allDay: false, start, end }),
+    onTapEmpty: (start) => onCreate({ allDay: false, start, end: start + 3_600_000 }, true),
+  })
+  const { suppressClick } = drag
+  const onOpen = useCallback((o: Occurrence, el: HTMLElement) => !suppressClick() && open(o, el), [open, suppressClick])
+
+  const onDoubleClick = (e: React.MouseEvent) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-key]')
+    const o = el && byKey.get(el.dataset.key!)
+    if (o && el) onEdit(o, el)
+  }
+
+  // Keyboard parity with the mouse: Alt+arrows move, Alt+Shift+arrows change the end, Delete deletes, E edits.
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-key]')
+    const o = el && byKey.get(el.dataset.key!)
+    if (!o || !el) return
+    if (e.key === 'Delete' || e.key === 'Backspace') void deleteOccurrence(o, tz)
+    else if (e.key === 'e' && !e.altKey && !e.metaKey && !e.ctrlKey) onEdit(o, el)
+    else {
+      const m = keyboardMove(e, o, tz)
+      if (!m) return
+      void moveOccurrence(o, m.start, m.end, tz).then(() => refocus(o.key))
+    }
+    e.preventDefault()
+  }
+  const [focus, setFocus] = useState(p.workStart * 60 + 240)
   const colorOf = useMemo(() => new Map(p.calendars.map((c) => [c.id, c.color])), [p.calendars])
   const first = days[0]
   const endExclusive = days[days.length - 1].add({ days: 1 })
@@ -54,6 +98,7 @@ export function WeekGrid(p: Props) {
     if (!el) return
     const hourPx = el.querySelector<HTMLElement>('[data-hour]')?.offsetHeight ?? 48
     el.scrollTop = Math.max(0, (p.workStart - 0.75) * hourPx)
+    setFocus(Math.round(((el.scrollTop + el.clientHeight / 2) / hourPx) * 60))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -63,6 +108,9 @@ export function WeekGrid(p: Props) {
   useLayoutEffect(() => {
     if (lastKey.current === key || !columns.current) return
     lastKey.current = key
+    const el = scroller.current
+    const hourPx = el?.querySelector<HTMLElement>('[data-hour]')?.offsetHeight
+    if (el && hourPx) setFocus(Math.round(((el.scrollTop + el.clientHeight / 2) / hourPx) * 60))
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
     for (const el of columns.current.parentElement!.querySelectorAll<HTMLElement>('[data-slide]'))
       el.animate([{ transform: `translateX(${p.direction * 18}px)`, opacity: 0.35 }, { transform: 'none', opacity: 1 }], { duration: 240, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
@@ -89,9 +137,40 @@ export function WeekGrid(p: Props) {
 
   const timed = useMemo(() => p.occurrences.filter((o) => !o.allDay && o.end - o.start < 86_400_000), [p.occurrences])
 
+  // Lay out every column up front (cheap), but mount blocks in priority order: nearest the middle of
+  // what's on screen first. Each item gets a rank; a column draws the items whose rank is under the limit.
+  const columnsLaid = useMemo(() => {
+    const laid = days.map((date) => {
+      const bounds = dayBounds(date, tz)
+      const segs = timed.flatMap((o) => {
+        if (o.end < bounds[0] || o.start > bounds[1]) return []
+        const s = segmentOnDay(o.start, o.end, date, tz, bounds)
+        return s ? [{ o, s }] : []
+      })
+      const byKey = new Map(segs.map((x) => [x.o.key, x]))
+      return layoutDay(segs.map((x) => ({ key: x.o.key, top: x.s.top, bottom: x.s.bottom })), MIN_MINUTES).map((pl) => ({ pl, ...byKey.get(pl.key)!, rank: 0 }))
+    })
+    const all = laid.flat()
+    if (all.length > CHUNK) {
+      const dist = (x: (typeof all)[number]) => Math.max(0, x.pl.top - focus, focus - Math.max(x.pl.bottom, x.pl.top + MIN_MINUTES))
+      all.sort((a, b) => dist(a) - dist(b)).forEach((x, i) => (x.rank = i))
+    }
+    return { laid, total: all.length }
+  }, [days, timed, tz, focus])
+
+  const viewKey = `${days[0]}|${days.length}`
+  const [mount, setMount] = useState({ key: viewKey, limit: CHUNK })
+  if (mount.key !== viewKey) setMount({ key: viewKey, limit: CHUNK })
+  const limit = mount.key === viewKey ? mount.limit : CHUNK
+  useEffect(() => {
+    if (limit >= columnsLaid.total) return
+    const id = setTimeout(() => setMount((m) => ({ ...m, limit: m.limit + CHUNK })), 0)
+    return () => clearTimeout(id)
+  }, [limit, columnsLaid.total])
+
   const visibleRows = Math.min(allDay.rows, MAX_ALLDAY_ROWS)
   const hiddenByDay = days.map((_, i) => allDay.placed.filter((s) => s.row >= MAX_ALLDAY_ROWS && s.from <= i && s.to > i).length)
-  const stripRows = allDay.rows > MAX_ALLDAY_ROWS ? MAX_ALLDAY_ROWS + 1 : visibleRows
+  const stripRows = (allDay.rows > MAX_ALLDAY_ROWS ? MAX_ALLDAY_ROWS + 1 : visibleRows) + (p.draft?.allDay && allDay.rows < MAX_ALLDAY_ROWS ? 1 : 0)
   const cols = `var(--gutter) repeat(${days.length}, minmax(0, 1fr))`
   const todayIndex = days.findIndex((d) => d.equals(p.today))
 
@@ -123,7 +202,12 @@ export function WeekGrid(p: Props) {
           <div className="flex items-start justify-end pr-2 pt-1 text-2xs text-subtle">{stripRows ? 'All day' : ''}</div>
           <div className="relative col-span-full col-start-2 grid" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`, minHeight: `calc(${stripRows} * (var(--allday-row) + 2px) + 6px)` }}>
             {days.map((d, i) => (
-              <div key={d.toString()} className="border-l border-line" style={{ gridColumn: i + 1, gridRow: '1 / -1' }} />
+              <div
+                key={d.toString()}
+                className="border-l border-line"
+                style={{ gridColumn: i + 1, gridRow: '1 / -1' }}
+                onClick={() => onCreate({ allDay: true, start: dayBounds(d, tz)[0], end: dayBounds(d, tz)[1] }, true)}
+              />
             ))}
             <div className="pointer-events-none absolute inset-x-0 top-[3px] grid gap-y-[2px]" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`, gridAutoRows: 'var(--allday-row)' }}>
               {allDay.placed
@@ -131,6 +215,19 @@ export function WeekGrid(p: Props) {
                 .map((s) => (
                   <AllDayBar key={s.key} onOpen={onOpen} o={s.o} color={s.o.color ?? colorOf.get(s.o.calendarId) ?? 'blue'} style={{ gridColumn: `${s.from + 1} / ${s.to + 1}`, gridRow: s.row + 1 }} clippedStart={s.clippedStart} clippedEnd={s.clippedEnd} />
                 ))}
+              {p.draft?.allDay && (() => {
+                const s = msToDate(p.draft.start, tz)
+                const e = msToDate(p.draft.end - 1, tz)
+                const from = days.findIndex((d) => Temporal.PlainDate.compare(d, s) >= 0)
+                const to = days.findLastIndex((d) => Temporal.PlainDate.compare(d, e) <= 0)
+                if (from === -1 || to < from) return null
+                const c = p.draft.calendarId ? colorOf.get(p.draft.calendarId) : undefined
+                return (
+                  <div ref={p.draftRef} className={`ev-${c ?? 'blue'} mx-[3px] flex items-center rounded-[5px] px-2 text-2xs font-semibold outline-dashed outline-[1.5px] -outline-offset-[1.5px]`} style={{ gridColumn: `${from + 1} / ${to + 2}`, gridRow: Math.min(allDay.rows, MAX_ALLDAY_ROWS) + 1, background: `var(--ev-${c ?? 'blue'}-fill)`, color: `var(--ev-${c ?? 'blue'}-text)`, outlineColor: `var(--ev-${c ?? 'blue'}-stripe)` }}>
+                    <span className="truncate">{p.draft.title || 'New event'}</span>
+                  </div>
+                )
+              })()}
               {hiddenByDay.map((n, i) =>
                 n ? (
                   <div key={i} className="px-1.5 text-2xs font-medium text-muted" style={{ gridColumn: i + 1, gridRow: MAX_ALLDAY_ROWS + 1 }}>
@@ -144,7 +241,7 @@ export function WeekGrid(p: Props) {
       </div>
 
       {/* Hours */}
-      <div className="relative grid" style={{ gridTemplateColumns: cols }}>
+      <div className="relative grid select-none [-webkit-touch-callout:none]" style={{ gridTemplateColumns: cols }} onPointerDown={drag.onPointerDown} onKeyDown={onKeyDown} onDoubleClick={onDoubleClick}>
         <div aria-hidden className="relative">
           {Array.from({ length: 24 }, (_, h) => (
             <div key={h} data-hour className="relative h-(--hour)">
@@ -159,7 +256,8 @@ export function WeekGrid(p: Props) {
               date={d}
               tz={tz}
               hour12={p.hour12}
-              items={timed}
+              placed={columnsLaid.laid[i]}
+              limit={limit}
               colorOf={colorOf}
               isToday={i === todayIndex}
               now={now}
@@ -169,8 +267,12 @@ export function WeekGrid(p: Props) {
             />
           ))}
         </div>
+        {/* What's being dragged, and a new event while it's being edited, above everything else. */}
+        <div className="pointer-events-none absolute inset-0 z-20 grid" style={{ gridTemplateColumns: cols }}>
+          {drag.preview && <Ghost start={drag.preview.start} end={drag.preview.end} days={days} tz={tz} hour12={p.hour12} title={drag.preview.o?.title ?? 'New event'} color={drag.preview.o ? (drag.preview.o.color ?? colorOf.get(drag.preview.o.calendarId) ?? 'blue') : (colorOf.values().next().value ?? 'blue')} />}
+          {p.draft && !p.draft.allDay && !drag.preview && <Ghost draft start={p.draft.start} end={p.draft.end} days={days} tz={tz} hour12={p.hour12} title={p.draft.title || 'New event'} color={(p.draft.calendarId && colorOf.get(p.draft.calendarId)) || 'blue'} anchorRef={p.draftRef} />}
+        </div>
       </div>
-      <EventDetails occurrence={open} trigger={trigger} calendars={p.calendars} tz={tz} hour12={p.hour12} sheet={p.compact} onClose={() => setOpen(null)} />
     </div>
   )
 }
@@ -179,7 +281,8 @@ type DayProps = {
   date: PlainDate
   tz: string
   hour12: boolean
-  items: Occurrence[]
+  placed: { pl: Placed; o: Occurrence; s: DaySegment; rank: number }[]
+  limit: number
   colorOf: Map<string, EventColor>
   isToday: boolean
   now: number
@@ -188,23 +291,12 @@ type DayProps = {
   onOpen: (o: Occurrence, el: HTMLElement) => void
 }
 
-const DayColumn = memo(function DayColumn({ date, tz, hour12, items, colorOf, isToday, now, workStart, workEnd, onOpen }: DayProps) {
-  const placed = useMemo(() => {
-    const bounds = dayBounds(date, tz)
-    const segs = items.flatMap((o) => {
-      if (o.end < bounds[0] || o.start > bounds[1]) return []
-      const s = segmentOnDay(o.start, o.end, date, tz, bounds)
-      return s ? [{ o, s }] : []
-    })
-    const byKey = new Map(segs.map((x) => [x.o.key, x]))
-    return layoutDay(segs.map((x) => ({ key: x.o.key, top: x.s.top, bottom: x.s.bottom })), MIN_MINUTES).map((pl) => ({ pl, ...byKey.get(pl.key)! }))
-  }, [items, date, tz])
-
+const DayColumn = memo(function DayColumn({ date, tz, hour12, placed, limit, colorOf, isToday, now, workStart, workEnd, onOpen }: DayProps) {
   const offHours = isWeekend(date) ? [[0, 24]] : [[0, workStart], [workEnd, 24]]
   const nowTop = isToday ? wallMinutes(now, tz) : null
 
   return (
-    <div data-slide className="relative isolate border-l border-line" role="group" aria-label={fullDate(date)}>
+    <div data-slide data-day-col className="relative isolate border-l border-line" role="group" aria-label={fullDate(date)}>
       {offHours.map(([a, b]) => (
         <div key={a} aria-hidden className="absolute inset-x-0 bg-sunken" style={{ top: `calc(var(--hour) * ${a})`, height: `calc(var(--hour) * ${b - a})` }} />
       ))}
@@ -212,7 +304,7 @@ const DayColumn = memo(function DayColumn({ date, tz, hour12, items, colorOf, is
         <div key={h} aria-hidden className="relative h-(--hour) border-t border-line first:border-t-0" />
       ))}
       <div className="absolute inset-0 mr-1.5">
-        {placed.map(({ pl, o, s }) => (
+        {placed.map(({ pl, o, s, rank }) => rank < limit && (
           <EventBlock key={o.key} o={o} color={o.color ?? colorOf.get(o.calendarId) ?? 'blue'} top={pl.top} bottom={s.bottom} level={pl.level} index={pl.index} count={pl.count} z={pl.z} clear={pl.clear} tz={tz} hour12={hour12} cutTop={s.startsBefore} cutBottom={s.endsAfter} onOpen={onOpen} />
         ))}
       </div>
@@ -259,6 +351,7 @@ const EventBlock = memo(function EventBlock({ o, color, top, bottom, level, inde
     <button
       type="button"
       aria-haspopup="dialog"
+      data-key={o.key}
       onClick={(e) => onOpen(o, e.currentTarget)}
       // Colour, free and tentative styling live in shared CSS (.ev in index.css); each block only carries where it sits.
       className={`ev ev-${color} group`}
@@ -268,7 +361,6 @@ const EventBlock = memo(function EventBlock({ o, color, top, bottom, level, inde
       data-cut-bottom={cutBottom || undefined}
       style={{ '--top': top / 60, '--len': minutes / 60, '--level': level, '--at': index / count, '--count': count, zIndex: z + 1 } as React.CSSProperties}
     >
-      <span aria-hidden className="ev-stripe" />
       <span className={`min-w-0 flex-1 px-1.5 ${short ? 'flex h-[calc(var(--hour)*20/60)] flex-wrap content-start items-baseline gap-x-1.5 overflow-hidden py-0 leading-[calc(var(--hour)*20/60)]' : 'py-1'}`}>
         <span className={`block font-semibold ${short ? 'max-w-full truncate text-2xs' : `${room < 70 ? 'line-clamp-1' : room < 100 ? 'line-clamp-2' : 'line-clamp-3'} text-xs leading-[1.2]`}`}>
           {o.title}
@@ -300,6 +392,8 @@ function AllDayBar({ o, color, style, clippedStart, clippedEnd, onOpen }: { onOp
       type="button"
       aria-label={`${o.title}, all day`}
       aria-haspopup="dialog"
+      data-allday
+      data-key={o.key}
       onClick={(e) => onOpen(o, e.currentTarget)}
       className="pointer-events-auto mx-[3px] flex min-w-0 items-center gap-1.5 px-2 text-left text-2xs font-semibold"
       style={{
@@ -314,4 +408,42 @@ function AllDayBar({ o, color, style, clippedStart, clippedEnd, onOpen }: { onOp
       <span className="truncate">{o.title}</span>
     </button>
   )
+}
+
+/** The copy under the pointer while dragging, or a new event being edited, clipped to each day it crosses. */
+function Ghost({ start, end, days, tz, hour12, title, color, draft, anchorRef }: { start: number; end: number; days: PlainDate[]; tz: string; hour12: boolean; title: string; color: EventColor; draft?: boolean; anchorRef?: (el: HTMLElement | null) => void }) {
+  let first = true
+  return days.map((d, i) => {
+    const s = segmentOnDay(start, end, d, tz)
+    if (!s) return null
+    const isFirst = first
+    first = false
+    return (
+      <div key={d.toString()} className="relative" style={{ gridColumn: i + 2, gridRow: 1 }}>
+        <div className="absolute inset-0 mr-1.5">
+          <div
+            ref={isFirst ? anchorRef : undefined}
+            className={`ev ev-${color} ${draft ? 'ev-draft' : 'ev-ghost'}`}
+            data-cut-top={s.startsBefore || undefined}
+            data-cut-bottom={s.endsAfter || undefined}
+            style={{ '--top': s.top / 60, '--len': Math.max(s.bottom - s.top, 15) / 60, '--level': 0, '--at': 0, '--count': 1 } as React.CSSProperties}
+          >
+            {isFirst && (
+              <span className="min-w-0 flex-1 px-1.5 py-1">
+                <span className="block truncate text-xs font-semibold leading-[1.2]">{title}</span>
+                <span className="tnum mt-0.5 block truncate text-2xs opacity-85">{timeRange(start, end, tz, hour12)}</span>
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    )
+  })
+}
+
+/** Puts focus back on an event after a keyboard move redraws it, possibly in another column. */
+function refocus(key: string, tries = 12) {
+  const el = document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
+  if (el && document.activeElement !== el) el.focus()
+  else if (!el && tries > 0) requestAnimationFrame(() => refocus(key, tries - 1))
 }

@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react'
 */
 
 export type ViewDays = 1 | 3 | 7
+export type View = ViewDays | 'month'
 export type Settings = {
   preset: string
   mode: 'system' | 'light' | 'dark'
@@ -13,7 +14,7 @@ export type Settings = {
   /** 1 = Monday … 7 = Sunday. Defaults to the locale's own first day. */
   firstDay: number
   hour12: boolean
-  view: ViewDays
+  view: View
   showWeekends: boolean
   workStart: number
   workEnd: number

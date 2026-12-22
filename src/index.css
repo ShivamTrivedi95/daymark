@@ -82,6 +82,7 @@
   --breakpoint-4k: 160rem;
 }
 
+
 @layer base {
   /* On very large screens everything grows together, so a 4K monitor gets a bigger calendar, not a tinier one. */
   @media (width >= 2400px) {
@@ -143,6 +144,7 @@
     color: var(--ev-t);
     background: var(--ev-f);
     border-radius: 6px;
+    border-left: 3px solid var(--ev-s);
     box-shadow: 0 0 0 1px var(--bg);
     outline-offset: 1px;
     transition: background-color var(--dur-quick);
@@ -158,7 +160,6 @@
   }
   .ev[data-cut-top] { border-top-left-radius: 2px; border-top-right-radius: 2px; }
   .ev[data-cut-bottom] { border-bottom-left-radius: 2px; border-bottom-right-radius: 2px; }
-  .ev-stripe { width: 3px; flex-shrink: 0; background: var(--ev-s); }
   .ev-blue { --ev-f: var(--ev-blue-fill); --ev-h: var(--ev-blue-hover); --ev-t: var(--ev-blue-text); --ev-s: var(--ev-blue-stripe); }
   .ev-indigo { --ev-f: var(--ev-indigo-fill); --ev-h: var(--ev-indigo-hover); --ev-t: var(--ev-indigo-text); --ev-s: var(--ev-indigo-stripe); }
   .ev-violet { --ev-f: var(--ev-violet-fill); --ev-h: var(--ev-violet-hover); --ev-t: var(--ev-violet-text); --ev-s: var(--ev-violet-stripe); }
@@ -186,6 +187,116 @@
   @keyframes pop { from { opacity: 0; transform: scale(0.97) translateY(-4px); } }
   @keyframes fade { from { opacity: 0; } }
   @keyframes slide-in { from { transform: translateX(-100%); } }
+
+  /* Form controls: quiet until you reach them, one 1 px line, the accent only on focus. */
+  .field {
+    height: 2rem;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid transparent;
+    background: var(--sunken);
+    padding-inline: 0.5rem;
+    font-size: var(--text-sm);
+    color: var(--fg);
+    outline: none;
+    transition: border-color var(--dur-quick), background-color var(--dur-quick);
+  }
+  textarea.field { height: auto; }
+  .field:hover { border-color: var(--line); }
+  .field:focus, .field:focus-within, .field[data-focus-visible], .field[data-pressed] { border-color: var(--accent); background: var(--raised); }
+  .field::placeholder { color: var(--subtle); }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem;
+    height: 2rem; padding-inline: 0.75rem; border-radius: 6px;
+    font-size: var(--text-sm); font-weight: 500; outline: none;
+    transition: background-color var(--dur-quick), filter var(--dur-quick), opacity var(--dur-quick);
+  }
+  .btn[data-focus-visible] { box-shadow: 0 0 0 2px var(--focus); }
+  .btn[data-disabled] { opacity: 0.45; }
+  .btn-primary { background: var(--accent); color: var(--accent-fg); }
+  .btn-primary:not([data-disabled]):hover { filter: brightness(1.08); }
+  .btn-ghost { color: var(--fg); }
+  .btn-ghost:hover { background: var(--hover); }
+  .btn-outline { border: 1px solid var(--line); }
+  .btn-outline:hover { background: var(--hover); }
+
+  .segment {
+    border-radius: 5px; padding: 0.25rem 0.625rem; font-size: var(--text-xs); color: var(--muted);
+    outline: none; cursor: default; transition: color var(--dur-quick), background-color var(--dur-quick);
+  }
+  .segment:hover { color: var(--fg); }
+  .segment[data-selected] { background: var(--raised); color: var(--fg); font-weight: 500; box-shadow: 0 1px 2px oklch(var(--shadow)); }
+  .segment[data-focus-visible] { box-shadow: 0 0 0 2px var(--focus); }
+
+  .menu-item {
+    display: flex; align-items: center; gap: 0.5rem; min-height: 2rem; padding: 0.25rem 0.5rem;
+    border-radius: 5px; font-size: var(--text-sm); outline: none; cursor: default;
+  }
+  .menu-item[data-focused], .menu-item[data-hovered] { background: var(--hover); }
+  .menu-item[data-selected] { font-weight: 600; }
+  .menu-item[data-disabled] { color: var(--subtle); }
+  .menu[data-entering] { animation: pop var(--dur-quick) var(--ease-out); }
+  .menu[data-exiting] { animation: fade var(--dur-quick) var(--ease-in-out) reverse; }
+
+  .swatch { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 6px; outline: none; cursor: default; }
+  .swatch[data-focused], .swatch[data-hovered] { background: var(--hover); }
+  .swatch[data-selected] { box-shadow: inset 0 0 0 1.5px var(--fg); }
+
+  .switch-track {
+    position: relative; width: 1.75rem; height: 1rem; border-radius: 999px; background: var(--line-strong);
+    transition: background-color var(--dur-quick);
+  }
+  .switch-thumb {
+    position: absolute; top: 2px; left: 2px; width: 0.75rem; height: 0.75rem; border-radius: 999px; background: white;
+    box-shadow: 0 1px 2px oklch(0% 0 0 / 0.25); transition: transform var(--dur-quick) var(--ease-out);
+  }
+  .switch[data-selected] .switch-track { background: var(--accent); }
+  .switch[data-selected] .switch-thumb { transform: translateX(0.75rem); }
+  .switch[data-focus-visible] .switch-track { box-shadow: 0 0 0 2px var(--focus); }
+
+  .radio-card {
+    display: flex; align-items: flex-start; gap: 0.625rem; padding: 0.625rem 0.75rem; border-radius: 8px;
+    border: 1px solid var(--line); outline: none; cursor: default; transition: border-color var(--dur-quick), background-color var(--dur-quick);
+  }
+  .radio-card[data-selected] { border-color: var(--accent); background: var(--accent-soft); }
+  .radio-card[data-focus-visible] { box-shadow: 0 0 0 2px var(--focus); }
+  .radio-dot { margin-top: 0.125rem; width: 1rem; height: 1rem; flex-shrink: 0; border-radius: 999px; border: 1.5px solid var(--line-strong); transition: border var(--dur-quick); }
+  .radio-card[data-selected] .radio-dot { border: 5px solid var(--accent); }
+  .drop-zone { animation: fade var(--dur-quick) var(--ease-out); }
+
+  /* Small tooltips from a data-tip attribute: on hover after a pause, and on keyboard focus straight away. */
+  [data-tip] { position: relative; }
+  @media (hover: hover) {
+    [data-tip]:hover::after, [data-tip][data-focus-visible]::after {
+      content: attr(data-tip); position: absolute; top: calc(100% + 6px); left: 50%; translate: -50% 0; z-index: 10;
+      white-space: pre; border-radius: 5px; background: var(--fg); color: var(--bg); padding: 0.125rem 0.375rem;
+      font-size: var(--text-2xs); line-height: 1rem; font-weight: 500; pointer-events: none;
+      animation: fade var(--dur-quick) var(--ease-out) 400ms both;
+    }
+    [data-tip][data-focus-visible]::after { animation-delay: 0ms; }
+  }
+  .toast { animation: toast-in var(--dur-panel) var(--ease-out); }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+
+  /* A new event being drawn, and the copy of an event that follows the pointer while it's dragged. */
+  .ev[data-lifted] { opacity: 0.35; }
+  .ev-ghost {
+    pointer-events: none;
+    box-shadow: 0 0 0 1px var(--bg), 0 6px 18px -6px oklch(var(--shadow)), 0 2px 6px -2px oklch(var(--shadow));
+    transition: top 70ms var(--ease-out), height 70ms var(--ease-out), left 70ms var(--ease-out);
+  }
+  html[data-dragging] { user-select: none; }
+  html[data-dragging='move'] * { cursor: grabbing !important; }
+  html[data-dragging^='resize'] *, html[data-dragging='create'] * { cursor: ns-resize !important; }
+  .ev-draft { outline: 1.5px dashed var(--ev-s); outline-offset: -1.5px; }
+  @media (hover: hover) {
+    /* The edges you can grab to change the times, shown only where a pointer can find them. */
+    .ev:not([data-cut-bottom]):hover::after, .ev:not([data-cut-top]):hover::before {
+      content: ''; position: absolute; inset-inline: 0; height: min(6px, 25%); cursor: ns-resize; z-index: 1;
+    }
+    .ev:hover::after { bottom: 0; }
+    .ev:hover::before { top: 0; }
+  }
 
   .tnum {
     font-variant-numeric: tabular-nums;
