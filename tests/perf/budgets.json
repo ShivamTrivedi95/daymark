@@ -1,0 +1,9 @@
+{
+  "_note": "Set before features are built. A run that misses one fails. Frame times are in ms; a 60 Hz frame is 16.7 ms.",
+  "frameP95": 17.5,
+  "longTasksOver50ms": 0,
+  "worstInputMs": 50,
+  "dataReadyMs": 1000,
+  "initialJsGzipKB": 200,
+  "cssGzipKB": 12
+}

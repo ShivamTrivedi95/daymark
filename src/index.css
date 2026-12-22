@@ -1,0 +1,205 @@
+@import '@fontsource-variable/inter/index.css';
+@import 'tailwindcss';
+
+/*
+  Every colour comes from the theme engine (src/theme/engine.ts) as a CSS variable on <html>.
+  This file holds the rest of the design tokens: type, radii, motion and the grid's measurements.
+  Sizes are in rem so the whole interface scales together on very large screens.
+*/
+
+:root {
+  /* Motion. Quick for feedback, panel for things that arrive, glide for things that move far. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-instant: 80ms;
+  --dur-quick: 140ms;
+  --dur-panel: 220ms;
+  --dur-glide: 320ms;
+
+  /* The time grid. One hour is at least 3rem at comfortable density. */
+  /* On tall screens hours grow so the whole day fills the window instead of ending in blank space. */
+  --hour: max(3rem, calc((100dvh - 9.5rem) / 24));
+  --gutter: 2.75rem;
+  --allday-row: 1.375rem;
+  --event-gap: 2px;
+
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+}
+@media (width >= 37.5rem) {
+  :root {
+    --gutter: 4.25rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-quick: 0ms;
+    --dur-panel: 0ms;
+    --dur-glide: 0ms;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-sunken: var(--sunken);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-text: var(--accent-text);
+  --color-accent-soft: var(--accent-soft);
+  --color-focus: var(--focus);
+  --color-now: var(--now);
+  --color-danger: var(--danger);
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+
+  /* A tight type scale, Linear-style: small, dense, and never more than four sizes on screen. */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.05rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.35rem;
+  --text-lg: 1.0625rem;
+  --text-lg--line-height: 1.5rem;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.75rem;
+
+  --breakpoint-xs: 22.5rem;
+  --breakpoint-sm: 37.5rem;
+  --breakpoint-md: 56.25rem;
+  --breakpoint-lg: 75rem;
+  --breakpoint-xl: 100rem;
+  --breakpoint-4k: 160rem;
+}
+
+@layer base {
+  /* On very large screens everything grows together, so a 4K monitor gets a bigger calendar, not a tinier one. */
+  @media (width >= 2400px) {
+    html { font-size: 112.5%; }
+  }
+  @media (width >= 3000px) {
+    html { font-size: 131.25%; }
+  }
+  @media (width >= 3600px) {
+    html { font-size: 150%; }
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  html {
+    background: var(--bg);
+    color: var(--fg);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: 'cv11', 'ss01';
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    overscroll-behavior: none;
+  }
+  ::selection {
+    background: var(--accent-soft);
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  button {
+    cursor: default;
+  }
+}
+
+@layer components {
+  /*
+    Event blocks. One shared rule set instead of inline styles, so a week with 2,000 events
+    recalculates styles from a handful of classes. Position comes in as plain numbers.
+  */
+  .ev {
+    --indent: min(15%, 1.75rem);
+    position: absolute;
+    display: flex;
+    overflow: hidden;
+    text-align: left;
+    top: calc(var(--hour) * var(--top) + 1px);
+    height: calc(var(--hour) * var(--len) - var(--event-gap));
+    left: calc(var(--level) * var(--indent) + (100% - var(--level) * var(--indent)) * var(--at) + 1px);
+    width: calc((100% - var(--level) * var(--indent)) / var(--count) - 1px);
+    color: var(--ev-t);
+    background: var(--ev-f);
+    border-radius: 6px;
+    box-shadow: 0 0 0 1px var(--bg);
+    outline-offset: 1px;
+    transition: background-color var(--dur-quick);
+  }
+  .ev:hover { background: var(--ev-h); }
+  .ev[data-free] {
+    background: color-mix(in oklch, var(--ev-f) 45%, var(--bg));
+    box-shadow: 0 0 0 1px var(--bg), inset 0 0 0 1px color-mix(in oklch, var(--ev-s) 55%, transparent);
+  }
+  .ev[data-tentative] {
+    background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in oklch, var(--ev-s) 14%, transparent) 5px 10px);
+    box-shadow: 0 0 0 1px var(--bg), inset 0 0 0 1px color-mix(in oklch, var(--ev-s) 55%, transparent);
+  }
+  .ev[data-cut-top] { border-top-left-radius: 2px; border-top-right-radius: 2px; }
+  .ev[data-cut-bottom] { border-bottom-left-radius: 2px; border-bottom-right-radius: 2px; }
+  .ev-stripe { width: 3px; flex-shrink: 0; background: var(--ev-s); }
+  .ev-blue { --ev-f: var(--ev-blue-fill); --ev-h: var(--ev-blue-hover); --ev-t: var(--ev-blue-text); --ev-s: var(--ev-blue-stripe); }
+  .ev-indigo { --ev-f: var(--ev-indigo-fill); --ev-h: var(--ev-indigo-hover); --ev-t: var(--ev-indigo-text); --ev-s: var(--ev-indigo-stripe); }
+  .ev-violet { --ev-f: var(--ev-violet-fill); --ev-h: var(--ev-violet-hover); --ev-t: var(--ev-violet-text); --ev-s: var(--ev-violet-stripe); }
+  .ev-pink { --ev-f: var(--ev-pink-fill); --ev-h: var(--ev-pink-hover); --ev-t: var(--ev-pink-text); --ev-s: var(--ev-pink-stripe); }
+  .ev-red { --ev-f: var(--ev-red-fill); --ev-h: var(--ev-red-hover); --ev-t: var(--ev-red-text); --ev-s: var(--ev-red-stripe); }
+  .ev-orange { --ev-f: var(--ev-orange-fill); --ev-h: var(--ev-orange-hover); --ev-t: var(--ev-orange-text); --ev-s: var(--ev-orange-stripe); }
+  .ev-amber { --ev-f: var(--ev-amber-fill); --ev-h: var(--ev-amber-hover); --ev-t: var(--ev-amber-text); --ev-s: var(--ev-amber-stripe); }
+  .ev-lime { --ev-f: var(--ev-lime-fill); --ev-h: var(--ev-lime-hover); --ev-t: var(--ev-lime-text); --ev-s: var(--ev-lime-stripe); }
+  .ev-green { --ev-f: var(--ev-green-fill); --ev-h: var(--ev-green-hover); --ev-t: var(--ev-green-text); --ev-s: var(--ev-green-stripe); }
+  .ev-teal { --ev-f: var(--ev-teal-fill); --ev-h: var(--ev-teal-hover); --ev-t: var(--ev-teal-text); --ev-s: var(--ev-teal-stripe); }
+  .ev-cyan { --ev-f: var(--ev-cyan-fill); --ev-h: var(--ev-cyan-hover); --ev-t: var(--ev-cyan-text); --ev-s: var(--ev-cyan-stripe); }
+  .ev-graphite { --ev-f: var(--ev-graphite-fill); --ev-h: var(--ev-graphite-hover); --ev-t: var(--ev-graphite-text); --ev-s: var(--ev-graphite-stripe); }
+
+
+  /* The calendars drawer on phones and tablets. React Aria waits for the exit animation before unmounting. */
+  .drawer-overlay[data-entering] { animation: fade var(--dur-panel) var(--ease-out); }
+  .drawer-overlay[data-exiting] { animation: fade var(--dur-quick) var(--ease-in-out) reverse; }
+  .drawer[data-entering] { animation: slide-in var(--dur-glide) var(--ease-out); }
+  .drawer[data-exiting] { animation: slide-in var(--dur-panel) var(--ease-in-out) reverse; }
+  .sheet[data-entering] { animation: rise var(--dur-glide) var(--ease-out); }
+  .sheet[data-exiting] { animation: rise var(--dur-panel) var(--ease-in-out) reverse; }
+  .details[data-entering] { animation: pop var(--dur-panel) var(--ease-out); }
+  .details[data-exiting] { animation: fade var(--dur-quick) var(--ease-in-out) reverse; }
+  @keyframes rise { from { transform: translateY(100%); } }
+  @keyframes pop { from { opacity: 0; transform: scale(0.97) translateY(-4px); } }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes slide-in { from { transform: translateX(-100%); } }
+
+  .tnum {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum', 'cv11', 'ss01';
+  }
+  .shadow-pop {
+    box-shadow:
+      0 0 0 1px var(--line),
+      0 8px 24px -6px oklch(var(--shadow)),
+      0 2px 6px -2px oklch(var(--shadow));
+  }
+  /* Thin, quiet scrollbars that still show where you are. */
+  .scroll-quiet {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+}

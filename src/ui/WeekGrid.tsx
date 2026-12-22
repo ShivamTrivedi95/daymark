@@ -1,0 +1,317 @@
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { layoutDay, layoutSpans } from '../engine/layout'
+import type { CalendarRow, Occurrence } from '../engine/model'
+import { dateSpanOverlaps, dayBounds, isWeekend, segmentOnDay, wallMinutes, type PlainDate } from '../engine/time'
+import type { EventColor } from '../theme/engine'
+import { Temporal } from '../lib/temporal'
+import { fullDate, hourLabel, time, timeRange, weekday, zoneLabel } from './format'
+import { useNow } from './hooks'
+import { EventDetails } from './EventDetails'
+import { Repeat } from './icons'
+
+/*
+  The time grid. One scroll container holds the day headers (sticky), the all-day strip (sticky) and
+  the hours, so columns can never drift out of line with their headers, whatever the scrollbar does.
+  Blocks are absolutely positioned in rem against --hour, so density and 4K scaling are one variable.
+*/
+
+type Props = {
+  days: PlainDate[]
+  today: PlainDate
+  tz: string
+  hour12: boolean
+  occurrences: Occurrence[]
+  calendars: CalendarRow[]
+  workStart: number
+  workEnd: number
+  /** Which way the last navigation went, for the slide. */
+  direction: number
+  compact: boolean
+}
+
+/** Shortest drawn block, in minutes of grid. Layout uses the same number so short events never hide others. */
+const MIN_MINUTES = 20
+const MAX_ALLDAY_ROWS = 3
+
+export function WeekGrid(p: Props) {
+  const { days, tz } = p
+  const scroller = useRef<HTMLDivElement>(null)
+  const columns = useRef<HTMLDivElement>(null)
+  const now = useNow()
+  const [open, setOpen] = useState<Occurrence | null>(null)
+  const trigger = useRef<HTMLElement | null>(null)
+  const onOpen = useCallback((o: Occurrence, el: HTMLElement) => {
+    trigger.current = el
+    setOpen(o)
+  }, [])
+  const colorOf = useMemo(() => new Map(p.calendars.map((c) => [c.id, c.color])), [p.calendars])
+  const first = days[0]
+  const endExclusive = days[days.length - 1].add({ days: 1 })
+
+  // Open on the working day, not at midnight, the first time; keep the scroll position after that.
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const hourPx = el.querySelector<HTMLElement>('[data-hour]')?.offsetHeight ?? 48
+    el.scrollTop = Math.max(0, (p.workStart - 0.75) * hourPx)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Moving in time slides the days the way you went; nothing is unmounted, so scroll stays put.
+  const key = first.toString()
+  const lastKey = useRef(key)
+  useLayoutEffect(() => {
+    if (lastKey.current === key || !columns.current) return
+    lastKey.current = key
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    for (const el of columns.current.parentElement!.querySelectorAll<HTMLElement>('[data-slide]'))
+      el.animate([{ transform: `translateX(${p.direction * 18}px)`, opacity: 0.35 }, { transform: 'none', opacity: 1 }], { duration: 240, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
+  }, [key, p.direction])
+
+  const allDay = useMemo(() => {
+    const items = p.occurrences
+      .filter((o) => o.allDay || o.end - o.start >= 86_400_000)
+      .filter((o) => (o.allDay ? dateSpanOverlaps(o.startDate!, o.endDate!, first, endExclusive) : true))
+      .map((o) => {
+        const s = o.allDay ? Temporal.PlainDate.from(o.startDate!) : Temporal.Instant.fromEpochMilliseconds(o.start).toZonedDateTimeISO(tz).toPlainDate()
+        const e = o.allDay ? Temporal.PlainDate.from(o.endDate!) : Temporal.Instant.fromEpochMilliseconds(o.end - 1).toZonedDateTimeISO(tz).toPlainDate().add({ days: 1 })
+        const from = Math.max(0, days.findIndex((d) => Temporal.PlainDate.compare(d, s) >= 0))
+        let to = days.findIndex((d) => Temporal.PlainDate.compare(d, e) >= 0)
+        if (to === -1) to = days.length
+        return { o, from: Temporal.PlainDate.compare(s, first) < 0 ? 0 : from, to, clippedStart: Temporal.PlainDate.compare(s, first) < 0, clippedEnd: Temporal.PlainDate.compare(e, endExclusive) > 0 }
+      })
+      .filter((x) => x.to > x.from)
+    const placed = layoutSpans(items.map((x) => ({ key: x.o.key, from: x.from, to: x.to })))
+    const byKey = new Map(items.map((x) => [x.o.key, x]))
+    const rows = Math.max(0, ...placed.map((s) => s.row + 1))
+    return { placed: placed.map((s) => ({ ...s, ...byKey.get(s.key)! })), rows }
+  }, [p.occurrences, days, first, endExclusive, tz])
+
+  const timed = useMemo(() => p.occurrences.filter((o) => !o.allDay && o.end - o.start < 86_400_000), [p.occurrences])
+
+  const visibleRows = Math.min(allDay.rows, MAX_ALLDAY_ROWS)
+  const hiddenByDay = days.map((_, i) => allDay.placed.filter((s) => s.row >= MAX_ALLDAY_ROWS && s.from <= i && s.to > i).length)
+  const stripRows = allDay.rows > MAX_ALLDAY_ROWS ? MAX_ALLDAY_ROWS + 1 : visibleRows
+  const cols = `var(--gutter) repeat(${days.length}, minmax(0, 1fr))`
+  const todayIndex = days.findIndex((d) => d.equals(p.today))
+
+  return (
+    <div ref={scroller} className="scroll-quiet relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden" data-testid="grid">
+      {/* Day headers and the all-day strip stay pinned while the hours scroll under them. */}
+      <div className="sticky top-0 z-30 bg-bg">
+        <div className="grid" style={{ gridTemplateColumns: cols }}>
+          <div className="hidden items-end justify-end whitespace-nowrap pb-1.5 pr-2 text-2xs text-subtle tnum sm:flex" title={tz}>
+            {zoneLabel(tz)}
+          </div>
+          {days.map((d, i) => {
+            const isToday = i === todayIndex
+            return (
+              <div key={d.toString()} data-slide className={`flex items-baseline gap-1.5 px-2 pb-1.5 pt-2.5 ${p.compact ? 'flex-col items-center gap-0.5' : ''}`} aria-label={fullDate(d)}>
+                <span className={`text-2xs font-medium uppercase tracking-wide ${isToday ? 'text-accent-text' : 'text-muted'}`}>{weekday(d, p.compact && days.length > 3 ? 'narrow' : 'short')}</span>
+                <span
+                  className={`tnum grid min-w-7 place-items-center rounded-full px-1 text-lg font-semibold leading-7 ${isToday ? 'bg-accent text-accent-fg' : isWeekend(d) ? 'text-muted' : 'text-fg'}`}
+                  aria-current={isToday ? 'date' : undefined}
+                >
+                  {d.day}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+
+        <div className="grid border-b border-line-strong" style={{ gridTemplateColumns: cols }}>
+          <div className="flex items-start justify-end pr-2 pt-1 text-2xs text-subtle">{stripRows ? 'All day' : ''}</div>
+          <div className="relative col-span-full col-start-2 grid" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`, minHeight: `calc(${stripRows} * (var(--allday-row) + 2px) + 6px)` }}>
+            {days.map((d, i) => (
+              <div key={d.toString()} className="border-l border-line" style={{ gridColumn: i + 1, gridRow: '1 / -1' }} />
+            ))}
+            <div className="pointer-events-none absolute inset-x-0 top-[3px] grid gap-y-[2px]" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`, gridAutoRows: 'var(--allday-row)' }}>
+              {allDay.placed
+                .filter((s) => s.row < MAX_ALLDAY_ROWS)
+                .map((s) => (
+                  <AllDayBar key={s.key} onOpen={onOpen} o={s.o} color={s.o.color ?? colorOf.get(s.o.calendarId) ?? 'blue'} style={{ gridColumn: `${s.from + 1} / ${s.to + 1}`, gridRow: s.row + 1 }} clippedStart={s.clippedStart} clippedEnd={s.clippedEnd} />
+                ))}
+              {hiddenByDay.map((n, i) =>
+                n ? (
+                  <div key={i} className="px-1.5 text-2xs font-medium text-muted" style={{ gridColumn: i + 1, gridRow: MAX_ALLDAY_ROWS + 1 }}>
+                    {n} more
+                  </div>
+                ) : null,
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Hours */}
+      <div className="relative grid" style={{ gridTemplateColumns: cols }}>
+        <div aria-hidden className="relative">
+          {Array.from({ length: 24 }, (_, h) => (
+            <div key={h} data-hour className="relative h-(--hour)">
+              {h > 0 && <span className="tnum absolute -top-2 right-1.5 whitespace-nowrap text-2xs text-subtle sm:right-2">{hourLabel(h, p.hour12)}</span>}
+            </div>
+          ))}
+        </div>
+        <div ref={columns} className="contents">
+          {days.map((d, i) => (
+            <DayColumn
+              key={d.toString()}
+              date={d}
+              tz={tz}
+              hour12={p.hour12}
+              items={timed}
+              colorOf={colorOf}
+              isToday={i === todayIndex}
+              now={now}
+              workStart={p.workStart}
+              workEnd={p.workEnd}
+              onOpen={onOpen}
+            />
+          ))}
+        </div>
+      </div>
+      <EventDetails occurrence={open} trigger={trigger} calendars={p.calendars} tz={tz} hour12={p.hour12} sheet={p.compact} onClose={() => setOpen(null)} />
+    </div>
+  )
+}
+
+type DayProps = {
+  date: PlainDate
+  tz: string
+  hour12: boolean
+  items: Occurrence[]
+  colorOf: Map<string, EventColor>
+  isToday: boolean
+  now: number
+  workStart: number
+  workEnd: number
+  onOpen: (o: Occurrence, el: HTMLElement) => void
+}
+
+const DayColumn = memo(function DayColumn({ date, tz, hour12, items, colorOf, isToday, now, workStart, workEnd, onOpen }: DayProps) {
+  const placed = useMemo(() => {
+    const bounds = dayBounds(date, tz)
+    const segs = items.flatMap((o) => {
+      if (o.end < bounds[0] || o.start > bounds[1]) return []
+      const s = segmentOnDay(o.start, o.end, date, tz, bounds)
+      return s ? [{ o, s }] : []
+    })
+    const byKey = new Map(segs.map((x) => [x.o.key, x]))
+    return layoutDay(segs.map((x) => ({ key: x.o.key, top: x.s.top, bottom: x.s.bottom })), MIN_MINUTES).map((pl) => ({ pl, ...byKey.get(pl.key)! }))
+  }, [items, date, tz])
+
+  const offHours = isWeekend(date) ? [[0, 24]] : [[0, workStart], [workEnd, 24]]
+  const nowTop = isToday ? wallMinutes(now, tz) : null
+
+  return (
+    <div data-slide className="relative isolate border-l border-line" role="group" aria-label={fullDate(date)}>
+      {offHours.map(([a, b]) => (
+        <div key={a} aria-hidden className="absolute inset-x-0 bg-sunken" style={{ top: `calc(var(--hour) * ${a})`, height: `calc(var(--hour) * ${b - a})` }} />
+      ))}
+      {Array.from({ length: 24 }, (_, h) => (
+        <div key={h} aria-hidden className="relative h-(--hour) border-t border-line first:border-t-0" />
+      ))}
+      <div className="absolute inset-0 mr-1.5">
+        {placed.map(({ pl, o, s }) => (
+          <EventBlock key={o.key} o={o} color={o.color ?? colorOf.get(o.calendarId) ?? 'blue'} top={pl.top} bottom={s.bottom} level={pl.level} index={pl.index} count={pl.count} z={pl.z} clear={pl.clear} tz={tz} hour12={hour12} cutTop={s.startsBefore} cutBottom={s.endsAfter} onOpen={onOpen} />
+        ))}
+      </div>
+      {nowTop !== null && (
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 z-10" style={{ top: `calc(var(--hour) * ${nowTop / 60})` }}>
+          <div className="absolute -left-[5px] -top-[4.5px] size-[9px] rounded-full bg-now" />
+          <div className="h-[2px] -translate-y-1/2 bg-now" />
+        </div>
+      )}
+    </div>
+  )
+})
+
+type BlockProps = {
+  o: Occurrence
+  color: EventColor
+  top: number
+  bottom: number
+  level: number
+  index: number
+  count: number
+  z: number
+  clear: number
+  tz: string
+  hour12: boolean
+  cutTop: boolean
+  cutBottom: boolean
+  onOpen: (o: Occurrence, el: HTMLElement) => void
+}
+
+const EventBlock = memo(function EventBlock({ o, color, top, bottom, level, index, count, z, clear, tz, hour12, cutTop, cutBottom, onOpen }: BlockProps) {
+  const minutes = Math.max(bottom - top, MIN_MINUTES)
+  // A block that another event will cover after 30 minutes only has 30 minutes of room for its title.
+  const room = Math.min(minutes, clear)
+  const short = room < 40
+  const free = !o.busy
+  const tentative = o.status === 'tentative'
+  const range = timeRange(o.start, o.end, tz, hour12)
+  const showsLocation = !short && minutes >= 60 && !!o.location
+  // Named by its visible text (so voice control can say what it sees), plus hidden words for what is only shown by colour or pattern.
+  const extra = `${o.location && !showsLocation ? `, ${o.location}` : ''}${tentative ? ', tentative' : ''}${free ? ', free' : ''}`
+
+  return (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      onClick={(e) => onOpen(o, e.currentTarget)}
+      // Colour, free and tentative styling live in shared CSS (.ev in index.css); each block only carries where it sits.
+      className={`ev ev-${color} group`}
+      data-free={free || undefined}
+      data-tentative={tentative || undefined}
+      data-cut-top={cutTop || undefined}
+      data-cut-bottom={cutBottom || undefined}
+      style={{ '--top': top / 60, '--len': minutes / 60, '--level': level, '--at': index / count, '--count': count, zIndex: z + 1 } as React.CSSProperties}
+    >
+      <span aria-hidden className="ev-stripe" />
+      <span className={`min-w-0 flex-1 px-1.5 ${short ? 'flex h-[calc(var(--hour)*20/60)] flex-wrap content-start items-baseline gap-x-1.5 overflow-hidden py-0 leading-[calc(var(--hour)*20/60)]' : 'py-1'}`}>
+        <span className={`block font-semibold ${short ? 'max-w-full truncate text-2xs' : `${room < 70 ? 'line-clamp-1' : room < 100 ? 'line-clamp-2' : 'line-clamp-3'} text-xs leading-[1.2]`}`}>
+          {o.title}
+        </span>
+        {short ? (
+          <>
+            <span className="sr-only">, {range}</span>
+            <span aria-hidden className="tnum shrink-0 text-2xs opacity-85">{time(o.start, tz, hour12)}</span>
+          </>
+        ) : (
+          <span className="tnum mt-0.5 flex items-center gap-1 truncate text-2xs opacity-85">
+            <span className="sr-only">, </span>
+            {range}
+            {o.recurring && <Repeat className="size-2.5 shrink-0" />}
+          </span>
+        )}
+        {showsLocation && <span className="mt-0.5 block truncate text-2xs opacity-85"><span className="sr-only">, </span>{o.location}</span>}
+        {extra && <span className="sr-only">{extra}</span>}
+      </span>
+    </button>
+  )
+})
+
+function AllDayBar({ o, color, style, clippedStart, clippedEnd, onOpen }: { onOpen: (o: Occurrence, el: HTMLElement) => void; o: Occurrence; color: EventColor; style: React.CSSProperties; clippedStart: boolean; clippedEnd: boolean }) {
+  const v = (k: string) => `var(--ev-${color}-${k})`
+  const free = !o.busy
+  return (
+    <button
+      type="button"
+      aria-label={`${o.title}, all day`}
+      aria-haspopup="dialog"
+      onClick={(e) => onOpen(o, e.currentTarget)}
+      className="pointer-events-auto mx-[3px] flex min-w-0 items-center gap-1.5 px-2 text-left text-2xs font-semibold"
+      style={{
+        ...style,
+        color: v('text'),
+        background: free ? `color-mix(in oklch, ${v('fill')} 55%, var(--bg))` : v('fill'),
+        boxShadow: free ? `inset 0 0 0 1px color-mix(in oklch, ${v('stripe')} 45%, transparent)` : undefined,
+        borderRadius: `${clippedStart ? 0 : 5}px ${clippedEnd ? 0 : 5}px ${clippedEnd ? 0 : 5}px ${clippedStart ? 0 : 5}px`,
+      }}
+    >
+      {!clippedStart && <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ background: v('stripe') }} />}
+      <span className="truncate">{o.title}</span>
+    </button>
+  )
+}

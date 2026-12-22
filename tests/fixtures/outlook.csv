@@ -1,0 +1,5 @@
+"Subject","Start Date","Start Time","End Date","End Time","All day event","Reminder on/off","Reminder Date","Reminder Time","Meeting Organizer","Required Attendees","Optional Attendees","Meeting Resources","Billing Information","Categories","Description","Location","Mileage","Priority","Private","Sensitivity","Show time as"
+"Design review","21/12/2026","10:00:00","21/12/2026","11:00:00","False","True","21/12/2026","09:45:00","Alex Morgan","Sam Lee;Priya Shah",,,,"Work","Walk through the new onboarding screens.
+Bring the prototype link.","Room 2",,"Normal","False","Normal","2"
+"Dentist","23/12/2026","08:15:00","23/12/2026","08:45:00","False","False",,,,,,,,"Personal",,"High Street Dental",,"Normal","True","Private","2"
+"Christmas Day","25/12/2026","00:00:00","26/12/2026","00:00:00","True","False",,,,,,,,,,,,"Normal","False","Normal","3"
