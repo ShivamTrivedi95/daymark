@@ -158,7 +158,13 @@ export function useGridDrag(opts: Options) {
       scrollRaf = requestAnimationFrame(autoScroll)
     }
 
-    let timer = 0
+    // Held still for long enough, and seen to be: a busy phone can freeze for longer than a long press while a swipe
+    // waits to be heard, so frames that really ran are counted as well as time.
+    let seen = 0
+    const wait = () => {
+      if (++seen > 15 && performance.now() - e.timeStamp > LONG_PRESS) activate()
+      else scrollRaf = requestAnimationFrame(wait)
+    }
 
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== e.pointerId) return
@@ -186,7 +192,6 @@ export function useGridDrag(opts: Options) {
     const stopMenu = (ev: Event) => (active || (touch && block)) && ev.preventDefault()
 
     const end = (commit: boolean, ev?: PointerEvent) => {
-      clearTimeout(timer)
       cancelAnimationFrame(scrollRaf)
       remove()
       delete document.documentElement.dataset.dragging
@@ -233,7 +238,7 @@ export function useGridDrag(opts: Options) {
     window.addEventListener('contextmenu', stopMenu)
     cleanup.current = remove
     if (grip) activate()
-    else if (touch) timer = window.setTimeout(activate, LONG_PRESS)
+    else if (touch) wait()
   }
 
   const suppressClick = useCallback(() => suppress.current, [])

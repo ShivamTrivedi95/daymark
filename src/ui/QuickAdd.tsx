@@ -1,13 +1,14 @@
 import { useState, type KeyboardEvent } from 'react'
-import { Dialog, Modal, ModalOverlay } from 'react-aria-components'
+import { Popup } from './Popup'
 import type { DraftInit } from './EventPanel'
 import { describeRule } from './format'
-import { Clock, Plus, Repeat } from './icons'
+import { Plus, Repeat } from './icons'
+import { Clock } from './moreIcons'
 import { quickWhen, readQuick, saveQuick, type QuickContext } from './quickSave'
 
 /* Q: one line, understood as you type. Enter saves it; Shift+Enter opens it in the full editor first. */
 
-export default function QuickAdd({ context: c, onEdit, onClose }: { context: QuickContext; onEdit: (d: DraftInit) => void; onClose: () => void }) {
+export default function QuickAdd({ open, context: c, onEdit, onClose }: { open: boolean; context: QuickContext; onEdit: (d: DraftInit) => void; onClose: () => void }) {
   const [text, setText] = useState('')
   const e = readQuick(text, c)
   const cal = e && c.calendars.find((x) => x.id === (e.calendarId ?? c.calendarId))
@@ -21,9 +22,7 @@ export default function QuickAdd({ context: c, onEdit, onClose }: { context: Qui
   }
 
   return (
-    <ModalOverlay isOpen isDismissable onOpenChange={(v) => !v && onClose()} className="drawer-overlay fixed inset-0 z-50 flex justify-center bg-black/30 px-3 pt-[16vh]">
-      <Modal className="details shadow-pop h-fit w-full max-w-[34rem] overflow-hidden rounded-(--radius-lg) bg-raised outline-none">
-        <Dialog aria-label="Quick add" className="outline-none">
+    <Popup top open={open} onClose={onClose} label="Quick add" width="max-w-[34rem]">
           <div className="flex items-center gap-2.5 px-4">
             <Plus className="shrink-0 text-muted" />
             <input
@@ -58,8 +57,6 @@ export default function QuickAdd({ context: c, onEdit, onClose }: { context: Qui
           <div className="flex justify-end border-t border-line p-2 sm:hidden">
             <button type="button" disabled={!e} onClick={() => e && (onClose(), void saveQuick(e, c))} className="btn btn-primary disabled:opacity-45">Add event</button>
           </div>
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
+    </Popup>
   )
 }

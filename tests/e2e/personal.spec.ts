@@ -8,7 +8,7 @@ async function open(page: Page, settings: Record<string, unknown> = {}, hash = '
     if (!localStorage.getItem('daymark:settings')) localStorage.setItem('daymark:settings', JSON.stringify({ mode: 'light', firstDay: 1, hour12: true, ...s }))
   }, settings)
   await page.goto('/' + hash)
-  await page.locator('[data-testid=grid] [role=group] button').first().waitFor()
+  await page.locator('[data-testid=grid] [data-day-col] button').first().waitFor()
 }
 const grid = (page: Page) => page.getByTestId('grid')
 const toast = (page: Page) => page.getByRole('status')
@@ -204,11 +204,10 @@ test('finds free time, writes it out and starts an event in it', async ({ page, 
   await expect(page.getByTestId('free-text')).not.toHaveText(text)
   await dialog.getByRole('button', { name: 'Copy' }).click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('I’m free at these times')
-  if (await dialog.count()) await dialog.getByRole('button', { name: /^New event on/ }).first().click()
-  else {
-    await page.keyboard.press('f')
-    await dialog.getByRole('button', { name: /^New event on/ }).first().click()
-  }
+  // Copying closes it.
+  await expect(dialog).toHaveCount(0)
+  await page.keyboard.press('f')
+  await dialog.getByRole('button', { name: /^New event on/ }).first().click()
   await expect(page.getByRole('textbox', { name: 'Title' })).toBeFocused()
 })
 
@@ -234,19 +233,18 @@ test.describe('touch', () => {
   test('a swipe turns to the next days, a scroll does not', async ({ page }) => {
     await open(page)
     const touch = await fingers(page)
-    const first = () => page.locator('[data-day-col]').first().getAttribute('data-day-col')
-    const title = () => grid(page).innerText().then((t) => t.slice(0, 60))
-    const start = [await first(), await title()]
+    const first = () => page.locator('[data-day-col]').first().getAttribute('aria-label')
+    const start = await first()
     await page.waitForTimeout(500)
     await touch('touchStart', [300, 500])
     for (let y = 480; y > 380; y -= 20) await touch('touchMove', [298, y])
     await touch('touchEnd')
     await page.waitForTimeout(300)
-    expect([await first(), await title()]).toEqual(start)
+    expect(await first()).toBe(start)
     await touch('touchStart', [320, 500])
     for (let x = 300; x > 100; x -= 25) await touch('touchMove', [x, 502])
     await touch('touchEnd')
-    await expect.poll(title).not.toBe(start[1])
+    await expect.poll(first).not.toBe(start)
   })
 
   test('two fingers zoom the hours', async ({ page }) => {
@@ -290,11 +288,11 @@ test.describe('touch', () => {
 
   test('pulling the sheet down closes it', async ({ page }) => {
     await open(page)
-    await grid(page).locator('.ev').first().click()
+    await grid(page).locator('[data-day-col] .ev').first().click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
     await page.waitForTimeout(400)
-    const box = (await page.locator('.sheet').boundingBox())!
+    const box = (await page.locator('.popup').boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + 14)
     await page.mouse.down()
     await page.mouse.move(box.x + box.width / 2, box.y + 180, { steps: 8 })
@@ -323,7 +321,7 @@ test.describe('folding screens', () => {
     const right = (await agenda.boundingBox())!
     expect(left.x + left.width).toBeLessThanOrEqual(mid - 10)
     expect(right.x).toBeGreaterThanOrEqual(mid + 10)
-    await grid(page).locator('.ev').first().click()
+    await grid(page).locator('[data-day-col] .ev').first().click()
     await expect(agenda).toHaveCount(0)
     const panel = (await page.locator('.fold-pane').boundingBox())!
     expect(panel.x).toBeGreaterThanOrEqual(mid + 10)
@@ -337,7 +335,12 @@ test.describe('folding screens', () => {
     const mid = await folded(page, 'horizontal')
     const main = (await page.locator('main').boundingBox())!
     expect(main.y + main.height).toBeLessThanOrEqual(mid - 10)
-    await grid(page).locator('.ev').first().click()
+    // One by keyboard: the first is early, behind the pinned header, and has to come out from under it.
+    const event = grid(page).locator('[data-day-col] .ev').first()
+    await event.focus()
+    const head = (await page.locator('.wk-head').boundingBox())!
+    expect((await event.boundingBox())!.y).toBeGreaterThanOrEqual(head.y + head.height)
+    await page.keyboard.press('Enter')
     const panel = page.locator('.fold-pane')
     await expect(panel.getByRole('button', { name: 'Edit' })).toBeVisible()
     expect((await panel.boundingBox())!.y).toBeGreaterThanOrEqual(mid + 10)

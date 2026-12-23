@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { Suspense, useState, type ReactNode } from 'react'
+import { part } from '../lib/part'
 import { Button, DialogTrigger, Popover, type PopoverProps } from 'react-aria-components'
 
 /*
@@ -6,7 +7,8 @@ import { Button, DialogTrigger, Popover, type PopoverProps } from 'react-aria-co
   typeahead, submenus) is a big module; nobody needs it before they click a "⋯", so it stays off the first load.
 */
 
-export const Menus = lazy(() => import('./menus'))
+// oxlint-disable-next-line react/only-export-components -- a component, loaded on demand
+export const Menus = part(() => import('./menus'))
 
 type Props = {
   label: string
@@ -22,7 +24,7 @@ export function MenuButton({ label, className, children, placement = 'bottom end
     <DialogTrigger isOpen={open} onOpenChange={setOpen}>
       <Button aria-label={label} className={className}>{children}</Button>
       <Popover placement={placement} className="menu shadow-pop min-w-48 rounded-lg bg-raised p-1 outline-none">
-        <Suspense fallback={<div className="h-8 w-48" />}>{menu(() => setOpen(false))}</Suspense>
+        <Suspense fallback={<div data-loading-part className="h-8 w-48" />}>{menu(() => setOpen(false))}</Suspense>
       </Popover>
     </DialogTrigger>
   )

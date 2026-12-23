@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import { Button, Dialog, Heading, Input, Modal, ModalOverlay, TextField } from 'react-aria-components'
+import { Button, Heading, Input, TextField } from 'react-aria-components'
+import { Popup } from './Popup'
 import { parseInWorker } from '../data/backup'
 import { change } from '../data/mutations'
 import { cleanLink, fetchLink, linkMessage, LinkProblem, planFollow, type LinkError } from '../data/subscribe'
@@ -18,7 +19,7 @@ export const PROXY_GUIDE = 'https://github.com/ShivamTrivedi95/daymark/tree/main
 
 type State = { step: 'link'; error?: LinkError | 'address' } | { step: 'checking' } | { step: 'preview'; parsed: ParsedCalendar; url: string; proxied: boolean }
 
-export default function SubscribeDialog({ link, calendars, tz, onImport, onClose }: { link: string; calendars: CalendarRow[]; tz: string; onImport: () => void; onClose: () => void }) {
+export default function SubscribeDialog({ open, link, calendars, tz, onImport, onClose }: { open: boolean; link: string; calendars: CalendarRow[]; tz: string; onImport: () => void; onClose: () => void }) {
   const { proxy } = useSettings()
   const [text, setText] = useState(link)
   const [proxyText, setProxyText] = useState(proxy ?? '')
@@ -60,9 +61,7 @@ export default function SubscribeDialog({ link, calendars, tz, onImport, onClose
   const error = state.step === 'link' ? state.error : undefined
   const blocked = error === 'blocked' || error === 'proxy'
   return (
-    <ModalOverlay isOpen isDismissable onOpenChange={(v) => !v && onClose()} className="drawer-overlay fixed inset-0 z-50 grid place-items-center bg-black/30 p-3">
-      <Modal className="details shadow-pop max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-(--radius-lg) bg-raised p-5 outline-none scroll-quiet">
-        <Dialog aria-label="Follow a calendar link" className="flex flex-col gap-4 outline-none">
+    <Popup open={open} onClose={onClose} label="Follow a calendar link" className="flex flex-col gap-4">
           <div className="flex items-start justify-between gap-3">
             <div>
               <Heading slot="title" className="text-base font-semibold">Follow a calendar link</Heading>
@@ -140,8 +139,6 @@ export default function SubscribeDialog({ link, calendars, tz, onImport, onClose
               </div>
             </form>
           )}
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
+    </Popup>
   )
 }

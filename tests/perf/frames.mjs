@@ -24,9 +24,9 @@ await page.addInitScript(() => {
   requestAnimationFrame(step)
 })
 await page.goto(`${url}?stress=${events}`)
-await page.waitForSelector('[data-testid=grid] [role=group] button')
+await page.waitForSelector('[data-testid=grid] [data-day-col] button')
 const dataReady = await page.evaluate(() => performance.getEntriesByName('daymark:data-ready')[0]?.startTime ?? -1)
-const blocks = await page.locator('[data-testid=grid] [role=group] button').count()
+const blocks = await page.locator('[data-testid=grid] [data-day-col] button').count()
 await page.waitForTimeout(1500)
 await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle })
 

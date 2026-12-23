@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import type { DraftInit, Occurrence } from '../../../src/engine/model'
-import { days as daysFrom, msToDate, startOfWeek, systemZone } from '../../../src/engine/time'
+import { days as daysFrom, msToDate, startOfWeek, systemZone, type PlainDate } from '../../../src/engine/time'
 import type { EventColor } from '../../../src/theme/engine'
 import type { Room } from '../../../src/ui/hourScale'
 import { useNow } from '../../../src/ui/hooks'
@@ -101,10 +101,10 @@ function Week<E extends WeekEvent>(p: WeekViewProps<E>) {
   const [went, setWent] = useState({ first, direction: 1 })
   if (went.first !== first) setWent({ first, direction: first > went.first ? 1 : -1 })
 
-  const go = (dir: number) => {
-    const to = toMs((count === 7 ? days[0].add({ days: 7 * dir }) : dir > 0 ? days[days.length - 1].add({ days: 1 }) : days[0].subtract({ days: count })).toString(), tz)
-    if (p.date === undefined) setOwnDate(to)
-    onDateChange?.(new Date(to))
+  const go = (to: PlainDate) => {
+    const ms = toMs(to.toString(), tz)
+    if (p.date === undefined) setOwnDate(ms)
+    onDateChange?.(new Date(ms))
   }
 
   const [ownZoom, setOwnZoom] = useState(1)
@@ -168,7 +168,9 @@ function Week<E extends WeekEvent>(p: WeekViewProps<E>) {
           room={size.room}
           zoom={zoom}
           onZoom={onZoom}
-          onSwipe={go}
+          weekends={weekends}
+          byWeek={count === 7}
+          onScrollTo={go}
           onOpen={tell(onEventClick)}
           onEdit={tell(onEventEdit)}
           onMove={onEventChange && ((o, start, end, copy) => {

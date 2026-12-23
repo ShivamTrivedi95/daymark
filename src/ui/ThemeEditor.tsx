@@ -5,7 +5,9 @@ import { css, fromHex } from '../theme/color'
 import { buildTheme, type Mode, type Theme } from '../theme/engine'
 import type { Preset } from '../theme/presets'
 import { cleanName, themeFile, type ThemeValues } from '../theme/share'
-import { ChevronLeft, Download, Link, Trash } from './icons'
+import { ChevronLeft, Link, Trash } from './icons'
+import { Download } from './moreIcons'
+import './ThemeEditor.css'
 
 /*
   Making a theme. You choose colours; the engine chooses how light each part is, which is what keeps text

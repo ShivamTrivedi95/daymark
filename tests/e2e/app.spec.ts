@@ -12,7 +12,7 @@ const SIZES: [number, number, string][] = [
 async function open(page: Page, mode: 'light' | 'dark' = 'dark') {
   await page.addInitScript((m) => localStorage.setItem('daymark:settings', JSON.stringify({ mode: m, firstDay: 1, hour12: true })), mode)
   await page.goto('/')
-  await page.getByTestId('grid').locator('[role=group] button').first().waitFor()
+  await page.getByTestId('grid').locator('[data-day-col] button').first().waitFor()
 }
 
 for (const [w, h, name] of SIZES)
@@ -29,7 +29,7 @@ for (const [w, h, name] of SIZES)
       return out
     })
     expect(overflow).toEqual([])
-    const days = await page.getByTestId('grid').locator('[role=group]').count()
+    const days = await page.getByTestId('grid').locator('[data-day-col]').count()
     expect(days).toBe(w < 360 ? 1 : w < 600 ? 3 : 7)
   })
 
@@ -45,7 +45,7 @@ for (const mode of ['light', 'dark'] as const)
 test('moves between weeks and views from the keyboard', async ({ page }) => {
   await open(page)
   const title = page.locator('h1')
-  const days = page.getByTestId('grid').locator('[role=group]')
+  const days = page.getByTestId('grid').locator('[data-day-col]')
   const first = await days.first().getAttribute('aria-label')
   await page.keyboard.press('j')
   await expect(days.first()).not.toHaveAttribute('aria-label', first!)
@@ -97,8 +97,8 @@ test('keeps events under the pinned header while scrolling', async ({ page }) =>
   await open(page)
   await page.getByTestId('grid').evaluate((el) => (el.scrollTop += 300))
   const covered = await page.evaluate(() => {
-    const header = document.querySelector('[data-testid=grid] > .wk-head')!.getBoundingClientRect()
-    const x = header.left + header.width * 0.6
+    const header = document.querySelector('[data-testid=grid] .wk-head')!.getBoundingClientRect()
+    const x = innerWidth * 0.6
     const top = document.elementFromPoint(x, header.top + 4)
     return !!top?.closest('.wk-head')
   })

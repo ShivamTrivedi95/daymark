@@ -13,7 +13,7 @@ const W = 176
 const H = 36
 const SLOW = 0.15
 
-export default function CraftMeter({ raised }: { raised: boolean }) {
+export default function CraftMeter({ open, raised }: { open: boolean; raised: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [slow, setSlow] = useState(false)
   const [read, setRead] = useState({ frame: 0, worst: 0, input: 0, blocked: 0, blocks: 0 })
@@ -87,7 +87,7 @@ export default function CraftMeter({ raised }: { raised: boolean }) {
     ['Events', String(read.blocks), 'drawn right now'],
   ]
   return (
-    <aside aria-label="Craft meter" className={`fold-safe shadow-pop fixed z-40 w-[13rem] rounded-(--radius-lg) bg-raised p-3 text-2xs ${raised ? 'bottom-[calc(4.25rem+env(safe-area-inset-bottom))] left-3' : 'bottom-3 right-3'}`}>
+    <aside aria-label="Craft meter" data-exiting={!open || undefined} className={`toast fold-safe shadow-pop fixed z-40 w-[13rem] rounded-(--radius-lg) bg-raised p-3 text-2xs ${raised ? 'bottom-[calc(4.25rem+env(safe-area-inset-bottom))] left-3' : 'bottom-3 right-3'}`}>
       <div className="mb-1.5 flex items-center justify-between">
         <h2 className="font-semibold">Craft meter</h2>
         <button type="button" aria-label="Hide the craft meter" onClick={() => setSettings({ craft: false })} className="-my-1 -mr-1.5 grid size-7 place-items-center rounded-md text-muted outline-none hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus"><Close className="size-3" /></button>

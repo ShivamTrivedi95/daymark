@@ -1,24 +1,24 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { Button, Dialog, DialogTrigger, Popover } from 'react-aria-components'
 import { moveOccurrence } from '../data/mutations'
 import type { CalendarRow, Occurrence } from '../engine/model'
-import { dateToMs, dayBounds, isWeekend, msToDate, type PlainDate } from '../engine/time'
+import { dateToMs, dayBounds, isWeekend, monthWeeks, msToDate, type PlainDate } from '../engine/time'
 import { Temporal } from '../lib/temporal'
 import type { EventColor } from '../theme/engine'
 import type { DraftInit } from './EventPanel'
 import { fullDate, time, weekday } from './format'
-import { attachGestures } from './gestures'
+import { usePager } from './pager'
 
 /*
   The month. Each week is one row: all-day and multi-day events run as bars across the days they cover,
   timed events sit under them as one-line chips in start order. How many lines a day shows depends on how
   tall the cells are, so a 4K screen shows more and a phone fewer; the rest fold into "+N more".
-  Drag an event to another day to move it (Alt keeps a copy).
+  Drag an event to another day to move it (Alt keeps a copy). Months sit side by side and scroll like days do.
 */
 
 type Props = {
   month: PlainDate
-  weeks: PlainDate[][]
+  firstDay: number
   today: PlainDate
   tz: string
   hour12: boolean
@@ -28,7 +28,8 @@ type Props = {
   direction: number
   density: number
   textSize: number
-  onSwipe: (dir: number) => void
+  /** Scrolled sideways to another month. */
+  onScrollTo: (month: PlainDate) => void
   onOpen: (o: Occurrence, el: HTMLElement) => void
   onCreate: (init: DraftInit, tap?: boolean, el?: HTMLElement) => void
   onPickDay: (d: PlainDate) => void
@@ -68,62 +69,92 @@ function packWeek(week: PlainDate[], occ: Occurrence[], tz: string): { items: It
   return { items, perDay }
 }
 
-export function MonthGrid(p: Props) {
-  const { weeks, tz } = p
-  const colorOf = useMemo(() => new Map(p.calendars.map((c) => [c.id, c.color])), [p.calendars])
-  const packed = useMemo(() => weeks.map((w) => packWeek(w, p.occurrences, tz)), [weeks, p.occurrences, tz])
-  const box = useRef<HTMLDivElement>(null)
-  const [fit, setFit] = useState(4)
+const cellOf = (m: PlainDate) => m.year * 12 + m.month - 1
+const monthOf = (cell: number) => Temporal.PlainDate.from({ year: Math.floor(cell / 12), month: (cell % 12) + 1, day: 1 })
 
-  // Lines that fit in a cell, from its real height.
+export function MonthGrid(p: Props) {
+  const { tz, firstDay, density } = p
+  const colorOf = useMemo(() => new Map(p.calendars.map((c) => [c.id, c.color])), [p.calendars])
+  const box = useRef<HTMLDivElement>(null)
+  const [room, setRoom] = useState({ height: 0, line: 22 })
   useLayoutEffect(() => {
-    const el = box.current
-    if (!el) return
-    const measure = () => {
-      const rowH = el.clientHeight / weeks.length
-      const lineH = 1.375 * p.density * parseFloat(getComputedStyle(document.documentElement).fontSize)
-      setFit(Math.max(1, Math.floor((rowH - lineH * 1.35 - 4) / lineH)))
-    }
+    const el = box.current!
+    const measure = () => setRoom({ height: el.clientHeight, line: 1.375 * density * parseFloat(getComputedStyle(document.documentElement).fontSize) })
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [weeks.length, p.density, p.textSize])
+  }, [density, p.textSize])
 
-  // Slide in the direction of travel, like the week view.
-  const key = p.month.toString()
-  const lastKey = useRef(key)
-  useLayoutEffect(() => {
-    if (lastKey.current === key || !box.current) return
-    lastKey.current = key
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    box.current.animate([{ transform: `translateY(${p.direction * 14}px)`, opacity: 0.4 }, { transform: 'none', opacity: 1 }], { duration: 240, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
-  }, [key, p.direction])
-
-  const frame = useRef<HTMLDivElement>(null)
-  const onSwipe = useRef(p.onSwipe)
-  useEffect(() => void (onSwipe.current = p.onSwipe))
-  useEffect(() => attachGestures(frame.current!, () => ({ onSwipe: onSwipe.current })), [])
+  const index = cellOf(p.month)
+  const direction = useRef(p.direction)
+  useLayoutEffect(() => void (direction.current = p.direction))
+  const pager = usePager({
+    scroller: box,
+    index,
+    per: 1,
+    step: 1,
+    spare: 1,
+    onIndex: (i) => p.onScrollTo(monthOf(i)),
+    onJump: () => {
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+      box.current?.firstElementChild?.animate([{ transform: `translateX(${direction.current * 24}px)`, opacity: 0.2 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
+    },
+  })
 
   const byKey = useMemo(() => new Map(p.occurrences.map((o) => [o.key, o])), [p.occurrences])
   const drag = useMonthDrag(tz, p.onOpen, byKey, p.calendars)
 
   return (
-    <div ref={frame} className="swipes flex min-h-0 flex-1 flex-col overflow-hidden select-none" data-testid="month">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden select-none" data-testid="month">
       <div className="grid shrink-0 grid-cols-7 border-b border-line" aria-hidden>
-        {weeks[0].map((d) => (
-          <div key={d.dayOfWeek} className="px-2 py-1.5 text-2xs font-medium uppercase tracking-wide text-muted">{weekday(d, p.compact ? 'narrow' : 'short')}</div>
+        {monthWeeks(p.month, firstDay)[0].map((d) => (
+          <div key={d.dayOfWeek} className={`py-1.5 text-2xs font-medium uppercase tracking-wide text-muted ${p.compact ? 'text-center' : 'px-2'}`}>{weekday(d, p.compact ? 'narrow' : 'short')}</div>
         ))}
       </div>
-      <div ref={box} data-slide className="grid min-h-0 flex-1 [--month-line:calc(1.375rem*var(--density,1))]" style={{ gridTemplateRows: `repeat(${weeks.length}, minmax(0, 1fr))` }} onPointerDown={drag.onPointerDown}>
-        {weeks.map((w, wi) => (
-          <Week key={w[0].toString()} week={w} packed={packed[wi]} fit={fit} month={p.month} today={p.today} tz={tz} hour12={p.hour12} colorOf={colorOf} compact={p.compact} target={drag.target} onOpen={drag.open} onCreate={p.onCreate} onPickDay={p.onPickDay} />
-        ))}
+      <div ref={box} className="pages min-h-0 flex-1" onPointerDown={drag.onPointerDown}>
+        <div className="pages-track" style={pager.track}>
+          {pager.cells.map((cell) => (
+            <Month
+              key={cell}
+              cell={cell}
+              at={pager.at(cell)}
+              shown={cell === index}
+              room={room}
+              firstDay={firstDay}
+              occurrences={p.occurrences}
+              today={p.today}
+              tz={tz}
+              hour12={p.hour12}
+              colorOf={colorOf}
+              compact={p.compact}
+              target={drag.target}
+              onOpen={drag.open}
+              onCreate={p.onCreate}
+              onPickDay={p.onPickDay}
+            />
+          ))}
+        </div>
       </div>
       {drag.ghost}
     </div>
   )
 }
+
+type MonthProps = Omit<WeekProps, 'week' | 'packed' | 'fit' | 'month'> & { cell: number; at: number; shown: boolean; room: { height: number; line: number }; firstDay: number; occurrences: Occurrence[] }
+
+const Month = memo(function Month({ cell, at, shown, room, firstDay, occurrences, ...rest }: MonthProps) {
+  const month = useMemo(() => monthOf(cell), [cell])
+  const weeks = useMemo(() => monthWeeks(month, firstDay), [month, firstDay])
+  const packed = useMemo(() => weeks.map((w) => packWeek(w, occurrences, rest.tz)), [weeks, occurrences, rest.tz])
+  // Lines that fit in a cell, from its real height.
+  const fit = room.height ? Math.max(1, Math.floor((room.height / weeks.length - room.line * 1.35 - 4) / room.line)) : 4
+  return (
+    <div inert={!shown} aria-hidden={!shown || undefined} className="page grid [--month-line:calc(1.375rem*var(--density,1))]" style={{ '--i': at, gridTemplateRows: `repeat(${weeks.length}, minmax(0, 1fr))` } as CSSProperties}>
+      {weeks.map((w, wi) => <Week key={w[0].toString()} week={w} packed={packed[wi]} fit={fit} month={month} {...rest} />)}
+    </div>
+  )
+})
 
 type WeekProps = {
   week: PlainDate[]

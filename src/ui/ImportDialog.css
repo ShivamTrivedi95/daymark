@@ -1,0 +1,11 @@
+/* The choices in an import. Loads with it. */
+@layer components {
+  .radio-card {
+    display: flex; align-items: flex-start; gap: 0.625rem; padding: 0.625rem 0.75rem; border-radius: 8px;
+    border: 1px solid var(--line); outline: none; cursor: default; transition: border-color var(--dur-quick), background-color var(--dur-quick);
+  }
+  .radio-card[data-selected] { border-color: var(--accent); background: var(--accent-soft); }
+  .radio-card[data-focus-visible] { box-shadow: 0 0 0 2px var(--focus); }
+  .radio-dot { margin-top: 0.125rem; width: 1rem; height: 1rem; flex-shrink: 0; border-radius: 999px; border: 1.5px solid var(--line-strong); transition: border var(--dur-quick); }
+  .radio-card[data-selected] .radio-dot { border: 5px solid var(--accent); }
+}

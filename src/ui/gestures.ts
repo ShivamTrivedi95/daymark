@@ -1,13 +1,10 @@
 /*
-  Two gestures on the calendar itself, loaded after the first screen:
-  - Zoom: a pinch, or Ctrl and the wheel (which is also what a trackpad pinch sends). The time under the
-    fingers stays under them.
-  - Swipe: one finger sideways follows the finger and moves to the next days.
-  Both write to the page directly and tell React only when they end, so they keep up with the finger.
-  The grid has touch-action: pan-y, so up and down is still the browser's own scrolling.
+  Zooming the calendar, loaded after the first screen: a pinch, or Ctrl and the wheel (which is also what a
+  trackpad pinch sends). The time under the fingers stays under them. It writes to the page directly and tells
+  React only when it ends, so it keeps up with the finger. Swiping and scrolling are the browser's own (pager.ts).
 */
 
-type Options = { onSwipe: (dir: number) => void; onZoom?: (zoom: number) => void; density?: number }
+type Options = { onZoom?: (zoom: number) => void; density?: number }
 
 export function attachGestures(el: HTMLElement, get: () => Options): () => void {
   const off = new AbortController()
@@ -40,16 +37,8 @@ export function attachGestures(el: HTMLElement, get: () => Options): () => void 
     }, false)
 
   /* ---- Fingers */
-  let swipe: { x: number; y: number; t: number; dx: number; locked: boolean } | null = null
   let pinch = 0
   const spread = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
-  const settle = () => {
-    if (!swipe?.locked) return void (swipe = null)
-    swipe = null
-    el.dataset.swiping = 'back'
-    el.style.setProperty('--swipe', '0px')
-    setTimeout(() => !swipe && delete el.dataset.swiping, 220)
-  }
   const pinching = (e: TouchEvent) => {
     if (e.touches.length !== 2) return
     if (e.cancelable) e.preventDefault()
@@ -60,43 +49,16 @@ export function attachGestures(el: HTMLElement, get: () => Options): () => void 
 
   on('touchstart', (e) => {
     if (e.touches.length === 2 && get().onZoom) {
-      settle()
       pinch = spread(e.touches)
       // Only while two fingers are down, so ordinary scrolling never waits for a listener.
       el.addEventListener('touchmove', pinching, { passive: false, signal: off.signal })
-    } else if (e.touches.length === 1 && !(e.target as HTMLElement).closest('[data-handle]')) {
-      swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: e.timeStamp, dx: 0, locked: false }
     }
-  })
-  on('touchmove', (e) => {
-    if (!swipe || e.touches.length !== 1) return
-    // Once an event is lifted the finger is carrying it, not turning the page.
-    if (document.documentElement.dataset.dragging) return settle()
-    const dx = e.touches[0].clientX - swipe.x
-    const dy = e.touches[0].clientY - swipe.y
-    if (!swipe.locked) {
-      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) return void (swipe = null)
-      if (Math.abs(dx) < 12 || Math.abs(dx) < Math.abs(dy) * 1.5) return
-      swipe.locked = true
-      el.dataset.swiping = ''
-    }
-    swipe.dx = dx
-    // Drags at half speed: the next days aren't drawn yet, so it hints at them instead of leaving a gap.
-    el.style.setProperty('--swipe', `${dx * 0.5}px`)
   })
   const lift = (e: TouchEvent) => {
     if (e.touches.length < 2 && pinch) {
       pinch = 0
       el.removeEventListener('touchmove', pinching)
     }
-    if (e.touches.length || !swipe) return
-    const { dx, t, locked } = swipe
-    const fast = Math.abs(dx) / Math.max(1, e.timeStamp - t) > 0.45
-    if (locked && e.type === 'touchend' && (Math.abs(dx) > el.clientWidth * 0.25 || (fast && Math.abs(dx) > 30))) {
-      swipe = null
-      delete el.dataset.swiping
-      get().onSwipe(dx < 0 ? 1 : -1)
-    } else settle()
   }
   on('touchend', lift)
   on('touchcancel', lift)

@@ -1,14 +1,17 @@
 import { dismiss, hold, useToast } from '../state/toast'
+import { Close } from './icons'
+import { Stay } from './Popup'
 
 /* The undo bar. It sits above the phone's bottom bar, and stays while you point at it. */
 export function Toasts({ raised }: { raised?: boolean }) {
-  const t = useToast()
+  const now = useToast()
   return (
     // Marked as the top layer, so Undo still works while a panel or dialog is open and doesn't close it.
     <div data-react-aria-top-layer="true" role="status" aria-live="polite" className={`fold-safe pointer-events-none fixed inset-x-0 z-60 flex justify-center px-3 ${raised ? 'bottom-[calc(4rem+env(safe-area-inset-bottom))]' : 'bottom-5'}`}>
-      {t && (
+      <Stay value={now}>{(t, open) => (
         <div
           key={t.id}
+          data-exiting={!open || undefined}
           onPointerEnter={() => hold(true)}
           onPointerLeave={() => hold(false)}
           onFocus={() => hold(true)}
@@ -26,10 +29,10 @@ export function Toasts({ raised }: { raised?: boolean }) {
             </button>
           )}
           <button type="button" aria-label="Dismiss" onClick={dismiss} className="grid size-7 shrink-0 place-items-center rounded-md opacity-70 outline-none hover:bg-bg/15 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-focus">
-            <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M3 3l8 8M11 3l-8 8" /></svg>
+            <Close className="size-3" />
           </button>
         </div>
-      )}
+      )}</Stay>
     </div>
   )
 }

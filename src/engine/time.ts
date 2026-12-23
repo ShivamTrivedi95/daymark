@@ -32,6 +32,13 @@ export function days(from: PlainDate, count: number): PlainDate[] {
   return Array.from({ length: count }, (_, i) => from.add({ days: i }))
 }
 
+/** The whole weeks a month touches. */
+export function monthWeeks(month: PlainDate, firstDay: number): PlainDate[][] {
+  const start = startOfWeek(month, firstDay)
+  const count = Math.ceil((start.until(month).days + month.daysInMonth) / 7)
+  return Array.from({ length: count }, (_, w) => days(start.add({ days: w * 7 }), 7))
+}
+
 /** [start, end) of a calendar day in a zone. A DST day is 23 or 25 hours long, and this is exact. */
 export function dayBounds(date: PlainDate, tz: string): [number, number] {
   return [dateToMs(date, tz), dateToMs(date.add({ days: 1 }), tz)]

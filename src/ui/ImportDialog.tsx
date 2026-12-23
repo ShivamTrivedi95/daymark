@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Button, Dialog, Heading, Input, ListBox, ListBoxItem, Modal, ModalOverlay, Popover, Radio, RadioGroup, Select, SelectValue, TextField } from 'react-aria-components'
+import { Button, Heading, Input, ListBox, ListBoxItem, Popover, Radio, RadioGroup, Select, SelectValue, TextField } from 'react-aria-components'
+import { Popup } from './Popup'
+import './ImportDialog.css'
 import { parseInWorker, restoreBackup } from '../data/backup'
 import { db } from '../data/db'
 import { change, planImport, undo } from '../data/mutations'
@@ -19,7 +21,7 @@ import { Picker } from './Picker'
 
 export type ImportSource = { name: string; text: string }
 
-type Props = { source: ImportSource | null; calendars: CalendarRow[]; tz: string; onClose: () => void }
+type Props = { open: boolean; source: ImportSource; calendars: CalendarRow[]; tz: string; onClose: () => void }
 
 type State =
   | { step: 'reading' }
@@ -33,15 +35,11 @@ function localeOrder(): DateOrder {
   return first === 'month' ? 'mdy' : first === 'year' ? 'ymd' : 'dmy'
 }
 
-export default function ImportDialog({ source, calendars, tz, onClose }: Props) {
+export default function ImportDialog({ open, source, calendars, tz, onClose }: Props) {
   return (
-    <ModalOverlay isOpen={!!source} isDismissable onOpenChange={(v) => !v && onClose()} className="drawer-overlay fixed inset-0 z-50 grid place-items-center bg-black/30 p-3">
-      <Modal className="details shadow-pop max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-(--radius-lg) bg-raised p-5 outline-none scroll-quiet">
-        <Dialog aria-label="Import a calendar" className="outline-none">
-          {source && <Body key={source.name + source.text.length} source={source} calendars={calendars} tz={tz} onClose={onClose} />}
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
+    <Popup open={open} onClose={onClose} label="Import a calendar">
+          <Body key={source.name + source.text.length} source={source} calendars={calendars} tz={tz} onClose={onClose} />
+    </Popup>
   )
 }
 

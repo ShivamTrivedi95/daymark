@@ -1,6 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { Button, Dialog, Heading, Modal, ModalOverlay, Popover } from 'react-aria-components'
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { part } from '../lib/part'
+import { Button, Dialog, Heading, Popover } from 'react-aria-components'
+import { Popup } from './Popup'
 import { MenuButton, Menus } from './MenuButton'
 import { db } from '../data/db'
 import { deleteOccurrence, duplicateOccurrence, type Scope } from '../data/mutations'
@@ -17,7 +19,7 @@ import { Bell, Close, Copy, Pencil, Pin, Repeat, Trash, Video } from './icons'
 */
 
 const loadEditor = () => import('./EventEditor')
-const EventEditor = lazy(loadEditor)
+const EventEditor = part(loadEditor)
 if (typeof window !== 'undefined') (window.requestIdleCallback ?? setTimeout)(() => void loadEditor())
 
 export type { DraftInit }
@@ -152,25 +154,6 @@ function View({ o, row, calendar, tz, hour12, onEdit, onClose }: { o: Occurrence
   )
 }
 
-/** Pulling the sheet down by its handle closes it; letting go early drops it back. */
-function pullDown(e: React.PointerEvent<HTMLElement>, close: () => void) {
-  const grab = e.currentTarget
-  const sheet = grab.closest<HTMLElement>('.sheet')!
-  const from = e.clientY
-  let dy = 0
-  grab.setPointerCapture(e.pointerId)
-  const move = (ev: PointerEvent) => (sheet.style.translate = `0 ${(dy = Math.max(0, ev.clientY - from))}px`)
-  const up = (ev: PointerEvent) => {
-    grab.removeEventListener('pointermove', move)
-    if (ev.type === 'pointerup' && dy > 90) return close()
-    sheet.animate([{ translate: `0 ${dy}px` }, { translate: '0 0' }], { duration: 200, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
-    sheet.style.translate = ''
-  }
-  grab.addEventListener('pointermove', move)
-  grab.addEventListener('pointerup', up, { once: true })
-  grab.addEventListener('pointercancel', up, { once: true })
-}
-
 export function EventPanel({ state, anchor, calendars, tz, hour12, firstDay, sheet, dock, onChange, onDraft }: Props) {
   // What was open stays drawn while it animates out, so it doesn't empty on the way. Each opening starts a fresh form.
   const [last, setLast] = useState({ state, id: 0 })
@@ -193,7 +176,7 @@ export function EventPanel({ state, anchor, calendars, tz, hour12, firstDay, she
   const body = !shown ? null : shown.kind === 'view' ? (
     <View o={shown.occurrence} row={row} calendar={calendar} tz={tz} hour12={hour12} onEdit={() => onChange({ kind: 'edit', occurrence: shown.occurrence })} onClose={close} />
   ) : (
-    <Suspense fallback={<div className="h-[28rem]" />}>
+    <Suspense fallback={<div data-loading-part className="h-[28rem]" />}>
       <EventEditor key={last.id} occurrence={shown.occurrence} init={shown.init} calendars={calendars.filter(isOwn)} tz={tz} hour12={hour12} firstDay={firstDay} onDone={close} onDraft={onDraft} />
     </Suspense>
   )
@@ -205,25 +188,9 @@ export function EventPanel({ state, anchor, calendars, tz, hour12, firstDay, she
       </div>
     )
 
-  if (sheet)
-    return (
-      <ModalOverlay isOpen={!!state} isDismissable onOpenChange={onOpenChange} className="drawer-overlay fixed inset-0 z-50 flex items-end bg-black/30">
-        <Modal className="sheet max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-raised px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 shadow-pop outline-none scroll-quiet">
-          <div aria-hidden onPointerDown={(e) => pullDown(e, close)} className="-mx-4 -mt-2 grid h-7 touch-none place-items-center"><span className="h-1 w-9 rounded-full bg-line-strong" /></div>
-          <Dialog aria-label={label} className="outline-none">{body}</Dialog>
-        </Modal>
-      </ModalOverlay>
-    )
-
-  // Editing and new events open in the middle: the form is tall, and beside an event low in the day it ran off the screen.
-  if (editing)
-    return (
-      <ModalOverlay isOpen={!!state} isDismissable onOpenChange={onOpenChange} className="drawer-overlay fixed inset-0 z-50 grid place-items-center bg-black/30 p-3">
-        <Modal className="details shadow-pop max-h-[calc(100dvh-1.5rem)] w-full max-w-[27rem] overflow-y-auto rounded-(--radius-lg) bg-raised p-5 outline-none scroll-quiet">
-          <Dialog aria-label={label} className="outline-none">{body}</Dialog>
-        </Modal>
-      </ModalOverlay>
-    )
+  // A sheet on phones. Elsewhere editing and new events open in the middle: the form is tall, and beside an event
+  // low in the day it ran off the screen. Details stay beside their event.
+  if (sheet || editing) return <Popup open={!!state} onClose={close} label={label} width="max-w-[27rem]">{body}</Popup>
 
   return (
     <Popover
@@ -234,7 +201,7 @@ export function EventPanel({ state, anchor, calendars, tz, hour12, firstDay, she
       offset={8}
       // Clicking another event while one is open should open that one, not just close this one.
       shouldCloseOnInteractOutside={(el) => !el.closest('.ev, [data-allday], [data-month-item], [data-agenda-item]')}
-      className="details shadow-pop w-[22rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-(--radius-lg) bg-raised p-4 outline-none scroll-quiet"
+      className="menu shadow-pop w-[22rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-(--radius-lg) bg-raised p-4 outline-none scroll-quiet"
     >
       <Dialog aria-label={label} className="outline-none">{body}</Dialog>
     </Popover>

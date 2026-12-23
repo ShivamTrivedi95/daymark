@@ -95,7 +95,7 @@ export function Sidebar({ calendars, today, visible, firstDay, onPick, onImport,
                     className="grid size-4 shrink-0 place-items-center rounded-[4px] border-[1.5px] transition-colors duration-(--dur-quick)"
                     style={{ borderColor: `var(--ev-${c.color}-solid)`, background: c.visible ? `var(--ev-${c.color}-solid)` : 'transparent', color: `var(--ev-${c.color}-on-solid)` }}
                   >
-                    <Check className={`size-3 transition-opacity ${c.visible ? 'opacity-100' : 'opacity-0'}`} strokeWidth={2.25} />
+                    <Check className={`size-3 transition-opacity ${c.visible ? 'opacity-100' : 'opacity-0'}`} />
                   </span>
                   <span className={`truncate ${c.visible ? '' : 'text-muted'}`}>{c.name}</span>
                   {c.link && <Link className={`-ml-1 size-3 shrink-0 ${c.link.error ? 'text-danger' : 'text-subtle'}`} />}

@@ -4,11 +4,16 @@ import { db, stressCount } from './data/db'
 import { sampleData } from './data/sample'
 import { stressData } from './data/stress'
 import { systemZone, today } from './engine/time'
+import { watchForMissingParts } from './lib/part'
 import { startTheme } from './theme/apply'
 import { App } from './ui/App'
 import './index.css'
 
+// The files needed to start are all here, so index.html stops watching for missing ones and lib/part.ts takes over.
+document.documentElement.dataset.started = 'true'
+sessionStorage.removeItem('daymark:retries')
 startTheme()
+watchForMissingParts()
 
 // The first visit opens on a believable sample week instead of an empty grid.
 async function seed() {

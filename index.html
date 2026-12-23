@@ -5,11 +5,39 @@
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="apple-touch-icon" href="./icons/apple-180.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="description" content="A calendar that feels instant. Bring your calendars from any app; everything stays in your browser." />
     <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#fdfcfc" />
     <title>Daymark</title>
+    <script>
+      // If the app's own files are missing, the page is probably from just before an update: try again shortly.
+      ;(function () {
+        var failed = false
+        addEventListener('error', function (e) {
+          var t = e.target
+          if (failed || !t || !(t.tagName === 'SCRIPT' || /modulepreload|stylesheet/.test(t.rel)) || document.documentElement.dataset.started) return
+          failed = true
+          var n = 9
+          try {
+            n = Number(sessionStorage.getItem('daymark:retries')) || 0
+            sessionStorage.setItem('daymark:retries', n + 1)
+          } catch (e) {}
+          var again = n < 6
+          var say = function () {
+            var p = document.createElement('p')
+            p.setAttribute('role', 'status')
+            p.style.cssText = 'font:16px system-ui;text-align:center;margin:30vh 1rem 0'
+            p.textContent = again ? 'Daymark is updating. One moment…' : "Daymark couldn't load. Check your connection, then reload the page."
+            document.getElementById('root').replaceChildren(p)
+          }
+          if (document.getElementById('root')) say()
+          else addEventListener('DOMContentLoaded', say)
+          if (again) setTimeout(function () { location.reload() }, 1000 * Math.pow(2, n))
+          else try { sessionStorage.removeItem('daymark:retries') } catch (e) {}
+        }, true)
+      })()
+    </script>
     <style>
       /* First visit only, before the theme engine has run once. */
       html:not([style]) { background: #fdfcfc; }

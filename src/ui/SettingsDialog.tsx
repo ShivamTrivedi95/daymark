@@ -1,5 +1,7 @@
-import { lazy, Suspense, useState, type ReactNode } from 'react'
-import { Button, Dialog, Heading, Modal, ModalOverlay, Radio, RadioGroup, Switch } from 'react-aria-components'
+import { Suspense, useState, type ReactNode } from 'react'
+import { part } from '../lib/part'
+import { Button, Heading, Radio, RadioGroup, Switch } from 'react-aria-components'
+import { Popup } from './Popup'
 import { cleanLink } from '../data/subscribe'
 import { isOwn, type CalendarRow } from '../engine/model'
 import { systemZone } from '../engine/time'
@@ -12,7 +14,7 @@ import { PROXY_GUIDE } from './SubscribeDialog'
 import { durationLabel } from './timeInput'
 import { ZonePicker } from './ZonePicker'
 
-const ThemePanel = lazy(() => import('./ThemePanel'))
+const ThemePanel = part(() => import('./ThemePanel'))
 
 /* Everything takes effect as it's changed, so there's no Save button to forget. */
 
@@ -37,7 +39,7 @@ const Section = ({ title, children }: { title: string; children: ReactNode }) =>
 
 const WEEK_STARTS = [{ id: '1', label: 'Monday' }, { id: '6', label: 'Saturday' }, { id: '7', label: 'Sunday' }]
 
-export default function SettingsDialog({ calendars, themes, onClose }: { calendars: CalendarRow[]; /** The smallest phones have no room for the palette button. */ themes: boolean; onClose: () => void }) {
+export default function SettingsDialog({ open, calendars, themes, onClose }: { open: boolean; calendars: CalendarRow[]; /** The smallest phones have no room for the palette button. */ themes: boolean; onClose: () => void }) {
   const s = useSettings()
   const install = useInstall()
   const supported = typeof Notification !== 'undefined'
@@ -45,9 +47,7 @@ export default function SettingsDialog({ calendars, themes, onClose }: { calenda
   const hours = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => ({ id: String(from + i), label: from + i === 24 ? 'Midnight' : hourLabel(from + i, s.hour12) }))
 
   return (
-    <ModalOverlay isOpen isDismissable onOpenChange={(v) => !v && onClose()} className="drawer-overlay fixed inset-0 z-50 grid place-items-center bg-black/30 p-3">
-      <Modal className="@container details shadow-pop max-h-[88dvh] w-full max-w-xl overflow-y-auto rounded-(--radius-lg) bg-raised p-5 outline-none scroll-quiet">
-        <Dialog aria-label="Settings" className="flex flex-col gap-6 outline-none">
+    <Popup open={open} onClose={onClose} label="Settings" width="max-w-xl" className="@container flex flex-col gap-6">
           <div className="flex items-center justify-between">
             <Heading slot="title" className="text-base font-semibold">Settings</Heading>
             <Button aria-label="Close" onPress={onClose} className="grid size-8 place-items-center rounded-md text-muted outline-none hover:bg-hover hover:text-fg data-focus-visible:ring-2 data-focus-visible:ring-focus"><Close /></Button>
@@ -127,8 +127,6 @@ export default function SettingsDialog({ calendars, themes, onClose }: { calenda
               </Row>
             </Section>
           )}
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
+    </Popup>
   )
 }

@@ -11,10 +11,11 @@ const files = readdirSync(dir)
 const rows = files.filter((f) => /\.(js|css)$/.test(f)).map((f) => ({ f, kb: kb(f), polyfill: /temporal|polyfill|index-[^.]*\.js$/.test(f) && !html.includes(f) }))
 let js = 0, css = 0
 for (const r of rows) {
-  const lazy = r.f.endsWith('.js') && !html.includes(r.f)
+  const lazy = !html.includes(r.f)
   console.log(`${r.kb.toFixed(1).padStart(7)} KB  ${r.f}${lazy ? '  (loaded only when needed)' : ''}`)
+  if (lazy) continue
   if (r.f.endsWith('.css')) css += r.kb
-  else if (!lazy) js += r.kb
+  else js += r.kb
 }
 console.log(`\nFirst visit: ${js.toFixed(1)} KB JavaScript, ${css.toFixed(1)} KB CSS (gzipped)`)
 const fails = []

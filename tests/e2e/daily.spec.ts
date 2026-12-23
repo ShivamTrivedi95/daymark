@@ -6,7 +6,7 @@ async function open(page: Page, settings: Record<string, unknown> = {}) {
     if (!localStorage.getItem('daymark:settings')) localStorage.setItem('daymark:settings', JSON.stringify({ mode: 'dark', firstDay: 1, hour12: true, ...s }))
   }, settings)
   await page.goto('/')
-  await page.locator('[data-testid=grid] [role=group] button, [data-agenda-item], [data-testid=year] button').first().waitFor()
+  await page.locator('[data-testid=grid] [data-day-col] button, [data-agenda-item], [data-testid=year] button').first().waitFor()
 }
 const grid = (page: Page) => page.getByTestId('grid')
 const toast = (page: Page) => page.getByRole('status')
@@ -104,7 +104,7 @@ test('walks the year with the arrow keys and opens a day', async ({ page }) => {
   // The first week of January has nothing above it.
   if (from!.slice(5) > '01-07') expect(Date.parse(from!) - Date.parse(to)).toBe(7 * 86_400_000)
   await page.keyboard.press('Enter')
-  await expect(grid(page).locator('[role=group]')).toHaveCount(1)
+  await expect(grid(page).locator('[data-day-col]')).toHaveCount(1)
 })
 
 test('opens the year at this month on a phone', async ({ page }) => {

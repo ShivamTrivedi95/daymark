@@ -35,7 +35,7 @@ async function install(page: Page) {
   await page.goto(url)
   await page.waitForFunction(() => !!navigator.serviceWorker.controller)
 }
-const block = (page: Page) => page.getByTestId('grid').locator('[role=group] button').first()
+const block = (page: Page) => page.getByTestId('grid').locator('[data-day-col] button').first()
 
 test('opens and works with no connection', async ({ page, context }) => {
   await install(page)

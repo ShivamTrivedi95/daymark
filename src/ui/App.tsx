@@ -1,17 +1,19 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useDeferredValue, startTransition } from 'react'
+import { part } from '../lib/part'
 import { Button, Dialog, Modal, ModalOverlay, Radio, RadioGroup } from 'react-aria-components'
 import { downloadBackup, exportCalendars, readText } from '../data/backup'
 import { db } from '../data/db'
 import { addCalendar, deleteOccurrence, moveOccurrence, redo, undo } from '../data/mutations'
 import { useCalendars, useOccurrences } from '../data/useCalendar'
-import { dayBounds, days as daysFrom, isWeekend, msToDate, startOfWeek, systemZone, type PlainDate } from '../engine/time'
+import { dayBounds, days as daysFrom, isWeekend, msToDate, monthWeeks, startOfWeek, systemZone, type PlainDate } from '../engine/time'
 import { Temporal } from '../lib/temporal'
 import { getSettings, setSettings, useSettings, type View, type ViewDays } from '../state/settings'
 import type { Command } from './CommandPalette'
 import { EventPanel, type DraftInit, type PanelState } from './EventPanel'
 import { monthYear, rangeTitle } from './format'
 import { useLayout, useMedia, useNow } from './hooks'
-import { ChevronLeft, ChevronRight, Command as CommandIcon, Menu, Plus, Search } from './icons'
+import { AgendaTab, ChevronLeft, ChevronRight, Command as CommandIcon, DaysTab, DayTab, Menu, MonthTab, Plus, Search } from './icons'
+import { Stay, useBack } from './Popup'
 import { useInstall } from '../state/install'
 import type { ImportSource } from './ImportDialog'
 import { MenuButton, Menus } from './MenuButton'
@@ -28,28 +30,29 @@ import type { ThemeValues } from '../theme/share'
 // Opened rarely, so loaded when first needed (and fetched in idle time before that).
 const loadPalette = () => import('./CommandPalette')
 const loadImport = () => import('./ImportDialog')
-const CommandPalette = lazy(loadPalette)
-const ImportDialog = lazy(loadImport)
-const SubscribeDialog = lazy(() => import('./SubscribeDialog'))
-const ShortcutsDialog = lazy(() => import('./ShortcutsDialog'))
-const SettingsDialog = lazy(() => import('./SettingsDialog'))
-const FreeSlots = lazy(() => import('./FreeSlots'))
-const CraftMeter = lazy(() => import('./CraftMeter'))
-const ThemeOffer = lazy(() => import('./ThemeOffer'))
-const FoldAgenda = lazy(() => import('./FoldAgenda'))
+const CommandPalette = part(loadPalette)
+const ImportDialog = part(loadImport)
+const SubscribeDialog = part(() => import('./SubscribeDialog'))
+const ShortcutsDialog = part(() => import('./ShortcutsDialog'))
+const SettingsDialog = part(() => import('./SettingsDialog'))
+const FreeSlots = part(() => import('./FreeSlots'))
+const CraftMeter = part(() => import('./CraftMeter'))
+const ThemeOffer = part(() => import('./ThemeOffer'))
+const FoldAgenda = part(() => import('./FoldAgenda'))
 const loadQuick = () => import('./QuickAdd')
-const QuickAdd = lazy(loadQuick)
+const QuickAdd = part(loadQuick)
 // Only the week is on the first screen; the other views follow while the browser is idle.
 const loadMonth = () => import('./MonthGrid')
 const loadAgenda = () => import('./AgendaView')
 const loadYear = () => import('./YearView')
-const MonthGrid = lazy(() => loadMonth().then((m) => ({ default: m.MonthGrid })))
-const AgendaView = lazy(loadAgenda)
-const YearView = lazy(loadYear)
+const MonthGrid = part(() => loadMonth().then((m) => ({ default: m.MonthGrid })))
+const AgendaView = part(loadAgenda)
+const YearView = part(loadYear)
 if (typeof window !== 'undefined') (window.requestIdleCallback ?? setTimeout)(() => [loadPalette, loadImport, loadMonth, loadAgenda, loadYear, loadQuick].forEach((load) => void load()))
 
 const AGENDA_STEP = 42
 const VIEW_NAME: Record<string, string> = { 1: 'Day', 3: '3 days', 7: 'Week', month: 'Month', agenda: 'Agenda', year: 'Year' }
+const TAB: Record<string, typeof DayTab> = { 1: DayTab, 3: DaysTab, month: MonthTab, agenda: AgendaTab }
 const PERIOD: Record<string, string> = { 1: 'day', 3: '3 days', 7: 'week', month: 'month', agenda: 'week', year: 'year' }
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -77,7 +80,9 @@ export function App() {
 
   // Phones show at most three days (one on the smallest screens) or the month; wider screens anything.
   const maxDays: ViewDays = phone ? (tiny ? 1 : 3) : 7
-  const view: View = typeof s.view === 'string' ? s.view : (Math.min(s.view, maxDays) as ViewDays)
+  const chosen: View = typeof s.view === 'string' ? s.view : (Math.min(s.view, maxDays) as ViewDays)
+  // The switch answers at once; the calendar, which can be thousands of events, follows from the background.
+  const view = useDeferredValue(chosen)
   // The agenda grows as it's scrolled, and starts short again from a new date.
   const [reach, setReach] = useState({ from: '', days: AGENDA_STEP })
   const anchorKey = anchor.toString()
@@ -86,9 +91,7 @@ export function App() {
   const month = anchor.with({ day: 1 })
   const weeks = useMemo(() => {
     if (view !== 'month') return []
-    const start = startOfWeek(month, s.firstDay)
-    const count = Math.ceil((start.until(month).days + month.daysInMonth) / 7)
-    return Array.from({ length: count }, (_, w) => daysFrom(start.add({ days: w * 7 }), 7))
+    return monthWeeks(month, s.firstDay)
   }, [view, month, s.firstDay])
   const visible = useMemo(() => {
     if (view === 'month') return weeks.flat()
@@ -101,15 +104,30 @@ export function App() {
     return daysFrom(anchor, view)
   }, [anchor, view, weeks, agendaDays, s.firstDay, s.showWeekends])
 
-  const from = dayBounds(visible[0], tz)[0]
-  const to = dayBounds(visible[visible.length - 1], tz)[1]
+  // What's either side is loaded too, so it's already there when a swipe brings it in. Days load by the week,
+  // so scrolling through one doesn't ask again at every step.
+  const [loadFrom, loadTo] = useMemo(() => {
+    if (view === 'month') return [startOfWeek(month.subtract({ months: 1 }), s.firstDay), month.add({ months: 2, days: 7 })]
+    if (typeof view === 'string') return [visible[0], visible[visible.length - 1].add({ days: 1 })]
+    const week = startOfWeek(visible[0], s.firstDay)
+    return [week.subtract({ days: 7 }), week.add({ days: 21 })]
+  }, [view, month, visible, s.firstDay])
+  // Behind the move itself: the days either side are loaded already.
+  const from = useDeferredValue(dayBounds(loadFrom, tz)[0])
+  const to = useDeferredValue(dayBounds(loadTo, tz)[0])
   const calendars = useCalendars()
   const { occurrences } = useOccurrences(from, to, tz, calendars)
 
   const go = useCallback((dir: number) => {
-    setDirection(dir)
-    setAnchor((a) => (view === 'month' ? a.with({ day: 1 }).add({ months: dir }) : view === 'year' ? a.add({ years: dir }) : a.add({ days: dir * (view === 'agenda' ? 7 : view) })))
+    startTransition(() => setDirection(dir))
+    // In the background, so a held-down key never queues up behind the drawing.
+    startTransition(() => setAnchor((a) => (view === 'month' ? a.with({ day: 1 }).add({ months: dir }) : view === 'year' ? a.add({ years: dir }) : a.add({ days: dir * (view === 'agenda' ? 7 : view) }))))
   }, [view])
+  /**
+   * The calendar was scrolled sideways: keep the date in step, on the same weekday when it's a week. Worked out from
+   * where it is now, not from what's drawn: a quick swipe reports the next day before the last one is on screen.
+   */
+  const scrolledTo = useCallback((first: PlainDate) => setAnchor((a) => (view === 7 ? startOfWeek(first, s.firstDay).add({ days: startOfWeek(a, s.firstDay).until(a).days }) : first)), [view, s.firstDay])
   const goTo = useCallback((d: PlainDate) => {
     setDirection(Math.sign(d.since(visible[0]).days) || 0)
     setAnchor(d)
@@ -327,7 +345,8 @@ export function App() {
       const mod = isMac ? e.metaKey : e.ctrlKey
       if (mod && k === 'k') return e.preventDefault(), setPalette((p) => (p ? null : 'all'))
       const t = e.target as HTMLElement
-      if (t.closest('input, textarea, [contenteditable], [role=dialog], [role=menu], [role=listbox]')) return
+      // A dialog that's fading out is already closed, so a quick Z after saving still undoes.
+      if (t.closest('input, textarea, [contenteditable], [role=dialog], [role=menu], [role=listbox]') && !t.closest('[data-exiting]')) return
       if (mod && k === 'z') return e.preventDefault(), void (e.shiftKey ? redo() : undo())
       if (mod && k === 'y') return e.preventDefault(), void redo()
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return
@@ -358,14 +377,23 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [go, goToday, newEvent, nudge])
 
+  useBack(drawer, () => setDrawer(false))
   const sidebar = calendars && <Sidebar calendars={calendars} today={today} visible={view === 'month' ? daysFrom(month, month.daysInMonth) : view === 'agenda' || view === 'year' ? [anchor] : visible} firstDay={s.firstDay} onPick={goTo} onImport={openFile} onFollow={follow} onSettings={() => (setDrawer(false), setSettingsOpen(true))} narrow={layout === 'laptop'} />
   const showsToday = view === 'month' ? today.month === month.month && today.year === month.year : visible.some((d) => d.equals(today))
   const views: View[] = phone ? [1, ...(tiny ? [] : [3 as const]), 'month', 'agenda'] : [1, 3, 7, 'month', 'agenda', 'year']
   const pickView = (v: string) => setView(/^\d$/.test(v) ? (Number(v) as ViewDays) : (v as View))
 
   // Six views fit side by side on a wide screen; on a tablet they'd squeeze out the date, so they fold into a menu.
-  const viewSwitch = phone || layout === 'desktop' ? (
-    <RadioGroup aria-label="View" orientation="horizontal" value={String(view)} onChange={pickView} className="flex rounded-md bg-sunken p-0.5">
+  const viewSwitch = phone ? (
+    // A tab bar along the bottom, where thumbs are.
+    <RadioGroup aria-label="View" orientation="horizontal" value={String(chosen)} onChange={pickView} className="flex w-full">
+      {views.map((v) => {
+        const Icon = TAB[v]
+        return <Radio key={v} value={String(v)} className="tab"><Icon className="size-5.5" />{VIEW_NAME[v]}</Radio>
+      })}
+    </RadioGroup>
+  ) : layout === 'desktop' ? (
+    <RadioGroup aria-label="View" orientation="horizontal" value={String(chosen)} onChange={pickView} className="flex rounded-md bg-sunken p-0.5">
       {views.map((v) => (
         <Radio key={v} value={String(v)} className="segment">{VIEW_NAME[v]}</Radio>
       ))}
@@ -424,7 +452,7 @@ export function App() {
 
         {calendars && typeof view === 'string' && (
           <Suspense fallback={<div className="flex-1" />}>
-            {view === 'month' && <MonthGrid month={month} weeks={weeks} today={today} tz={tz} hour12={s.hour12} occurrences={occurrences} calendars={calendars} compact={phone} direction={direction} density={DENSITY[s.density]} textSize={s.textSize} onSwipe={go} onOpen={onOpen} onCreate={onCreate} onPickDay={openDay} />}
+            {view === 'month' && <MonthGrid month={month} firstDay={s.firstDay} today={today} tz={tz} hour12={s.hour12} occurrences={occurrences} calendars={calendars} compact={phone} direction={direction} density={DENSITY[s.density]} textSize={s.textSize} onScrollTo={scrolledTo} onOpen={onOpen} onCreate={onCreate} onPickDay={openDay} />}
             {view === 'agenda' && <AgendaView days={visible} today={today} now={now} tz={tz} hour12={s.hour12} occurrences={occurrences} calendars={calendars} compact={phone} onMore={agendaDays < 730 ? moreAgenda : null} onOpen={onOpen} onPickDay={openDay} />}
             {view === 'year' && <YearView year={anchor.year} today={today} tz={tz} firstDay={s.firstDay} occurrences={occurrences} onPickDay={openDay} onPickMonth={openMonth} />}
           </Suspense>
@@ -447,7 +475,9 @@ export function App() {
             textSize={s.textSize}
             zoom={s.zoom[view] ?? 1}
             onZoom={setZoom}
-            onSwipe={go}
+            weekends={view !== 7 || s.showWeekends}
+            byWeek={view === 7}
+            onScrollTo={scrolledTo}
             onMove={(o, start, end, copy) => moveOccurrence(o, start, end, tz, { copy })}
             onDelete={(o) => deleteOccurrence(o, tz)}
             locked={isLocked}
@@ -459,7 +489,7 @@ export function App() {
         )}
 
         {phone && (
-          <footer className="relative flex shrink-0 justify-center border-t border-line bg-surface px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
+          <footer className="relative flex shrink-0 justify-center border-t border-line bg-surface px-2 pb-[env(safe-area-inset-bottom)]">
             {viewSwitch}
             <Button ref={newButton} aria-label="New event" onPress={newEvent} className="absolute -top-16 right-4 grid size-13 place-items-center rounded-2xl bg-accent text-accent-fg shadow-pop outline-none data-focus-visible:ring-2 data-focus-visible:ring-focus data-pressed:scale-95 transition-transform">
               <Plus className="size-5" />
@@ -478,7 +508,7 @@ export function App() {
       )}
 
       {(phone || layout === 'tablet') && (
-        <ModalOverlay isOpen={drawer} isDismissable onOpenChange={setDrawer} className="drawer-overlay fixed inset-0 z-50 bg-black/30">
+        <ModalOverlay isOpen={drawer} isDismissable onOpenChange={setDrawer} className="scrim drawer-overlay">
           <Modal className="drawer h-full w-fit shadow-pop outline-none">
             <Dialog aria-label="Calendars" className="h-full outline-none">{sidebar}</Dialog>
           </Modal>
@@ -492,18 +522,16 @@ export function App() {
         </div>
       )}
 
-      <Suspense>
-        {importing && calendars && <ImportDialog source={importing} calendars={calendars.filter(isOwn)} tz={tz} onClose={() => setImporting(null)} />}
-        {following !== null && calendars && <SubscribeDialog key={following} link={following} calendars={calendars} tz={tz} onImport={openFile} onClose={() => setFollowing(null)} />}
-        {palette && <CommandPalette mode={palette} commands={commands} context={context} onGoTo={goTo} onReveal={(o) => void reveal(o)} onClose={() => setPalette(null)} />}
-        {quick && calendars && <QuickAdd context={context} onEdit={onCreate} onClose={() => setQuick(false)} />}
-        {settings && calendars && <SettingsDialog calendars={calendars} themes={tiny} onClose={() => setSettingsOpen(false)} />}
-        {free && calendars && <FreeSlots calendars={calendars} today={today} now={now} tz={tz} onCreate={onCreate} onClose={() => setFree(false)} />}
-        {help && <ShortcutsDialog open={help} onClose={() => setHelp(false)} />}
-      </Suspense>
-      {/* Each on its own: a dialog that is already open would blink out while these load. */}
-      <Suspense>{offer && <ThemeOffer theme={offer} onDone={() => setOffer(null)} />}</Suspense>
-      <Suspense>{s.craft && <CraftMeter raised={phone} />}</Suspense>
+      {/* Each on its own: a dialog that is already open would blink out while another loads. */}
+      <Suspense><Stay value={calendars && importing}>{(source, open) => <ImportDialog open={open} source={source} calendars={calendars!.filter(isOwn)} tz={tz} onClose={() => setImporting(null)} />}</Stay></Suspense>
+      <Suspense><Stay value={calendars && following}>{(link, open) => <SubscribeDialog key={link} open={open} link={link} calendars={calendars!} tz={tz} onImport={openFile} onClose={() => setFollowing(null)} />}</Stay></Suspense>
+      <Suspense><Stay value={palette}>{(mode, open) => <CommandPalette open={open} mode={mode} commands={commands} context={context} onGoTo={goTo} onReveal={(o) => void reveal(o)} onClose={() => setPalette(null)} />}</Stay></Suspense>
+      <Suspense><Stay value={calendars && quick}>{(_, open) => <QuickAdd open={open} context={context} onEdit={onCreate} onClose={() => setQuick(false)} />}</Stay></Suspense>
+      <Suspense><Stay value={calendars && settings}>{(_, open) => <SettingsDialog open={open} calendars={calendars!} themes={tiny} onClose={() => setSettingsOpen(false)} />}</Stay></Suspense>
+      <Suspense><Stay value={calendars && free}>{(_, open) => <FreeSlots open={open} calendars={calendars!} today={today} now={now} tz={tz} onCreate={onCreate} onClose={() => setFree(false)} />}</Stay></Suspense>
+      <Suspense><Stay value={help}>{(_, open) => <ShortcutsDialog open={open} onClose={() => setHelp(false)} />}</Stay></Suspense>
+      <Suspense><Stay value={offer}>{(theme, open) => <ThemeOffer open={open} theme={theme} onDone={() => setOffer(null)} />}</Stay></Suspense>
+      <Suspense><Stay value={s.craft}>{(_, open) => <CraftMeter open={open} raised={phone} />}</Stay></Suspense>
       <Toasts raised={phone} />
     </div>
   )

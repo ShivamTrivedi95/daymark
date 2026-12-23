@@ -16,6 +16,10 @@
   --dur-quick: 140ms;
   --dur-panel: 220ms;
   --dur-glide: 320ms;
+  /* Leaving is quicker than arriving. Sheets and drawers travel further, on the curve phones use for them. */
+  --dur-leave: 170ms;
+  --dur-slide: 420ms;
+  --ease-slide: cubic-bezier(0.32, 0.72, 0, 1);
 
   /* --density and --text are set on <html> with the theme. The height of an hour is in .time-grid. */
   --gutter: 2.75rem;
@@ -36,6 +40,8 @@
     --dur-quick: 0ms;
     --dur-panel: 0ms;
     --dur-glide: 0ms;
+    --dur-leave: 0ms;
+    --dur-slide: 0ms;
   }
 }
 
@@ -129,19 +135,63 @@
 @layer components {
 
 
-  /* The calendars drawer on phones and tablets. React Aria waits for the exit animation before unmounting. */
-  .drawer-overlay[data-entering] { animation: fade var(--dur-panel) var(--ease-out); }
-  .drawer-overlay[data-exiting] { animation: fade var(--dur-quick) var(--ease-in-out) reverse; }
-  .drawer[data-entering] { animation: slide-in var(--dur-glide) var(--ease-out); }
-  .drawer[data-exiting] { animation: slide-in var(--dur-panel) var(--ease-in-out) reverse; }
-  .sheet[data-entering] { animation: rise var(--dur-glide) var(--ease-out); }
-  .sheet[data-exiting] { animation: rise var(--dur-panel) var(--ease-in-out) reverse; }
-  .details[data-entering] { animation: pop var(--dur-panel) var(--ease-out); }
-  .details[data-exiting] { animation: fade var(--dur-quick) var(--ease-in-out) reverse; }
-  @keyframes rise { from { transform: translateY(100%); } }
-  @keyframes pop { from { opacity: 0; transform: scale(0.97) translateY(-4px); } }
+  /*
+    Popups. An entrance starts the moment something is on the page; React Aria marks what's leaving and keeps it
+    there until its exit has played.
+    Things arrive a little slower than they leave, from where they came: menus grow out of their button, cards
+    rise into place, sheets and the drawer slide in from their edge.
+  */
+  .scrim { position: fixed; inset: 0; z-index: 50; background: oklch(0% 0 0 / 0.36); }
+  /* Only the dimming fades: a sheet stays solid while it slides. */
+  .scrim { animation: dim var(--dur-panel) ease-out; }
+  .scrim[data-exiting] { animation: undim var(--dur-panel) ease-in both; }
+  .popup { width: 100%; max-height: min(92dvh, 100%); overflow-y: auto; border-radius: var(--radius-lg); background: var(--raised); outline: none; }
+  .popup { animation: pop var(--dur-glide) var(--ease-out); }
+  .popup[data-exiting] { animation: pop-out var(--dur-leave) ease-in both; }
+  .scrim-sheet { display: grid; place-items: center; padding: 0.75rem; }
+  .scrim-sheet > .popup { padding: 1.25rem; }
+  .scrim-top { display: flex; align-items: flex-start; justify-content: center; padding: 12vh 0.75rem 0; }
+  .grab { display: none; }
+  .drawer { height: 100%; width: fit-content; outline: none; }
+  .drawer { animation: from-left var(--dur-slide) var(--ease-slide); }
+  .drawer[data-exiting] { animation: to-left var(--dur-panel) ease-in both; }
+  .menu { transform-origin: var(--trigger-anchor-point, top); }
+  .menu { animation: grow var(--dur-panel) var(--ease-out); }
+  .menu[data-exiting] { animation: shrink var(--dur-quick) ease-in both; }
+  @media (width < 37.5rem) {
+    .scrim-sheet { place-items: end stretch; padding: 0; }
+    .scrim-sheet > .popup { max-width: none; border-radius: 1rem 1rem 0 0; padding: 0 1rem max(1rem, env(safe-area-inset-bottom)); overscroll-behavior: contain; }
+    .scrim-sheet > .popup { animation: from-below var(--dur-slide) var(--ease-slide); }
+    .scrim-sheet > .popup[data-exiting] { animation: to-below var(--dur-panel) ease-in both; }
+    .grab { position: sticky; top: 0; z-index: 5; display: grid; place-items: center; height: 1.75rem; margin-inline: -1rem; background: inherit; touch-action: none; }
+    .grab > span { width: 2.25rem; height: 0.25rem; border-radius: 99px; background: var(--line-strong); }
+    .scrim-top { padding-top: max(0.75rem, env(safe-area-inset-top)); }
+  }
   @keyframes fade { from { opacity: 0; } }
-  @keyframes slide-in { from { transform: translateX(-100%); } }
+  @keyframes dim { from { background-color: transparent; } }
+  @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(0.96); } }
+  @keyframes pop-out { to { opacity: 0; transform: scale(0.98); } }
+  @keyframes grow { from { opacity: 0; transform: scale(0.92); } }
+  @keyframes shrink { to { opacity: 0; transform: scale(0.96); } }
+  @keyframes from-below { from { transform: translateY(100%); } }
+  @keyframes from-left { from { transform: translateX(-100%); } }
+  @keyframes to-below { to { transform: translateY(100%); } }
+  @keyframes to-left { to { transform: translateX(-100%); } }
+  @keyframes undim { to { background-color: transparent; } }
+
+  /* The phone's tab bar. */
+  .tab {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.125rem; height: 3.5rem;
+    border-radius: 8px; font-size: var(--text-2xs); font-weight: 500; color: var(--muted); outline: none; transition: color var(--dur-quick), scale var(--dur-quick) var(--ease-out);
+  }
+  .tab[data-selected] { color: var(--accent-text); }
+  .tab[data-pressed] { scale: 0.94; }
+  .tab[data-focus-visible] { box-shadow: inset 0 0 0 2px var(--focus); }
+
+  /* Months side by side: the same endless scrolling as the days (see pager.ts), one whole page at a time. */
+  .pages { will-change: scroll-position; background: var(--bg); overflow: auto hidden; overscroll-behavior: none; touch-action: pan-x; scroll-snap-type: x mandatory; scrollbar-width: none; container-type: inline-size; }
+  .pages-track { position: relative; height: 100%; width: calc(var(--cells) * 100cqw); }
+  .page { box-shadow: -1px 0 0 var(--line); position: absolute; inset-block: 0; left: calc(var(--i) * 100cqw); width: 100cqw; scroll-snap-align: start; scroll-snap-stop: always; }
 
   /* Form controls: quiet until you reach them, one 1 px line, the accent only on focus. */
   .field {
@@ -187,30 +237,23 @@
     display: flex; align-items: center; gap: 0.5rem; min-height: 2rem; padding: 0.25rem 0.5rem;
     border-radius: 5px; font-size: var(--text-sm); outline: none; cursor: default;
   }
-  .range {
-    appearance: none; height: 1.25rem; background: none; outline: none; cursor: default;
-  }
-  .range::-webkit-slider-runnable-track { height: 0.5rem; border-radius: 99px; background: var(--track); box-shadow: inset 0 0 0 1px oklch(50% 0 0 / 0.2); }
-  .range::-moz-range-track { height: 0.5rem; border-radius: 99px; background: var(--track); box-shadow: inset 0 0 0 1px oklch(50% 0 0 / 0.2); }
-  .range::-webkit-slider-thumb { appearance: none; width: 1rem; height: 1rem; margin-top: -0.25rem; border-radius: 99px; background: white; box-shadow: 0 0 0 1px oklch(0% 0 0 / 0.25), 0 1px 3px oklch(0% 0 0 / 0.3); }
-  .range::-moz-range-thumb { width: 1rem; height: 1rem; border: 0; border-radius: 99px; background: white; box-shadow: 0 0 0 1px oklch(0% 0 0 / 0.25), 0 1px 3px oklch(0% 0 0 / 0.3); }
-  .range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--focus); }
-  .range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(--focus); }
 
   /* Fingers need about 44 px; pointers don't, so controls only grow where the main pointer is a finger. */
   @media (pointer: coarse) {
     .menu-item { min-height: 2.75rem; }
+    /* 16 px, or an iPhone zooms the page in on every field. */
     .field, .btn { min-height: 2.5rem; }
+    input, textarea { font-size: max(1rem, 16px) !important; }
+    /* Controls are for pressing, not for selecting or saving, as in any app. */
+    button, label, header, footer, nav, aside { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    .btn:active, button.size-8:active { scale: 0.95; }
     .segment { padding-block: 0.5rem; }
-    .range { height: 2rem; }
     button.size-8:not(.absolute) { position: relative; }
     button.size-8::before { content: ''; position: absolute; inset: -6px 0; }
   }
   .menu-item[data-focused], .menu-item[data-hovered] { background: var(--hover); }
   .menu-item[data-selected] { font-weight: 600; }
   .menu-item[data-disabled] { color: var(--subtle); }
-  .menu[data-entering] { animation: pop var(--dur-quick) var(--ease-out); }
-  .menu[data-exiting] { animation: fade var(--dur-quick) var(--ease-in-out) reverse; }
 
   .swatch { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 6px; outline: none; cursor: default; }
   .swatch[data-focused], .swatch[data-hovered] { background: var(--hover); }
@@ -228,14 +271,6 @@
   .switch[data-selected] .switch-thumb { transform: translateX(0.75rem); }
   .switch[data-focus-visible] .switch-track { box-shadow: 0 0 0 2px var(--focus); }
 
-  .radio-card {
-    display: flex; align-items: flex-start; gap: 0.625rem; padding: 0.625rem 0.75rem; border-radius: 8px;
-    border: 1px solid var(--line); outline: none; cursor: default; transition: border-color var(--dur-quick), background-color var(--dur-quick);
-  }
-  .radio-card[data-selected] { border-color: var(--accent); background: var(--accent-soft); }
-  .radio-card[data-focus-visible] { box-shadow: 0 0 0 2px var(--focus); }
-  .radio-dot { margin-top: 0.125rem; width: 1rem; height: 1rem; flex-shrink: 0; border-radius: 999px; border: 1.5px solid var(--line-strong); transition: border var(--dur-quick); }
-  .radio-card[data-selected] .radio-dot { border: 5px solid var(--accent); }
   .drop-zone { animation: fade var(--dur-quick) var(--ease-out); }
 
   /* Small tooltips from a data-tip attribute: on hover after a pause, and on keyboard focus straight away. */
@@ -249,8 +284,8 @@
     }
     [data-tip][data-focus-visible]::after { animation-delay: 0ms; }
   }
-  .toast { animation: toast-in var(--dur-panel) var(--ease-out); }
-  @keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+  .toast { animation: pop var(--dur-glide) var(--ease-out); }
+  .toast[data-exiting] { animation: pop-out var(--dur-leave) ease-in both; }
 
   /*
     Folding screens report where the hinge is. The calendar keeps the first half, event details and the

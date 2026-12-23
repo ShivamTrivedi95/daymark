@@ -1,12 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Dialog, Modal, ModalOverlay } from 'react-aria-components'
+import { Popup } from './Popup'
 import { db } from '../data/db'
 import { buildIndex, search, type Hit } from '../data/search'
 import type { Occurrence } from '../engine/model'
 import { msToDate, type PlainDate } from '../engine/time'
 import { parseDateQuery } from './dateQuery'
 import { fullDate, timeRange } from './format'
-import { Calendar, Plus, Search } from './icons'
+import { Plus, Search } from './icons'
+import { Calendar } from './moreIcons'
 import { quickWhen, readQuick, saveQuick, type QuickContext } from './quickSave'
 
 /*
@@ -19,7 +20,7 @@ import { quickWhen, readQuick, saveQuick, type QuickContext } from './quickSave'
 
 export type Command = { id: string; label: string; section: string; keys?: string; run: () => void; /** For events: when it is, and its colour. */ sub?: string; dot?: string }
 
-type Props = { commands: Command[]; mode: 'all' | 'search'; context: QuickContext; onGoTo: (d: PlainDate) => void; onReveal: (o: Occurrence) => void; onClose: () => void }
+type Props = { open: boolean; commands: Command[]; mode: 'all' | 'search'; context: QuickContext; onGoTo: (d: PlainDate) => void; onReveal: (o: Occurrence) => void; onClose: () => void }
 
 /** Matches every word of the query somewhere in the label, ignoring case and accents. */
 function matches(label: string, query: string) {
@@ -28,7 +29,7 @@ function matches(label: string, query: string) {
   return norm(query).split(/\s+/).filter(Boolean).every((w) => l.includes(w))
 }
 
-export default function CommandPalette({ commands, mode, context, onGoTo, onReveal, onClose }: Props) {
+export default function CommandPalette({ open, commands, mode, context, onGoTo, onReveal, onClose }: Props) {
   const { today, tz, hour12, calendars, now } = context
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
@@ -90,9 +91,7 @@ export default function CommandPalette({ commands, mode, context, onGoTo, onReve
 
   let lastSection = ''
   return (
-    <ModalOverlay isOpen isDismissable onOpenChange={(v) => !v && close()} className="drawer-overlay fixed inset-0 z-50 flex justify-center bg-black/30 px-3 pt-[12vh]">
-      <Modal className="details shadow-pop h-fit w-full max-w-[34rem] overflow-hidden rounded-(--radius-lg) bg-raised outline-none">
-        <Dialog aria-label={mode === 'search' ? 'Search' : 'Commands'} className="outline-none">
+    <Popup top open={open} onClose={close} label={mode === 'search' ? 'Search' : 'Commands'} width="max-w-[34rem]">
           <div className="flex items-center gap-2.5 border-b border-line px-4">
             <Search className="shrink-0 text-muted" />
             <input
@@ -144,9 +143,7 @@ export default function CommandPalette({ commands, mode, context, onGoTo, onReve
               )
             })}
           </div>
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
+    </Popup>
   )
 }
 

@@ -1,4 +1,5 @@
-import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components'
+import { Button, Heading } from 'react-aria-components'
+import { Popup } from './Popup'
 import { Keys } from './CommandPalette'
 import { Close } from './icons'
 
@@ -15,9 +16,7 @@ const GROUPS: [string, [string, string][]][] = [
 
 export default function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
-    <ModalOverlay isOpen={open} isDismissable onOpenChange={(v) => !v && onClose()} className="drawer-overlay fixed inset-0 z-50 grid place-items-center bg-black/30 p-3">
-      <Modal className="details shadow-pop max-h-[85dvh] w-full max-w-2xl overflow-y-auto rounded-(--radius-lg) bg-raised p-5 outline-none scroll-quiet">
-        <Dialog aria-label="Keyboard shortcuts" className="outline-none">
+    <Popup open={open} onClose={onClose} label="Keyboard shortcuts" width="max-w-2xl">
           <div className="mb-4 flex items-center justify-between">
             <Heading slot="title" className="text-base font-semibold">Keyboard shortcuts</Heading>
             <Button aria-label="Close" onPress={onClose} className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg"><Close /></Button>
@@ -37,8 +36,6 @@ export default function ShortcutsDialog({ open, onClose }: { open: boolean; onCl
               </section>
             ))}
           </div>
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
+    </Popup>
   )
 }

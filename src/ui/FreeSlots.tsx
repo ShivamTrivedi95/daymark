@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { Button, Dialog, Heading, Modal, ModalOverlay, Switch } from 'react-aria-components'
+import { Button, Heading, Switch } from 'react-aria-components'
+import { Popup } from './Popup'
 import { useOccurrences } from '../data/useCalendar'
 import { freeSlots } from '../engine/free'
 import type { CalendarRow } from '../engine/model'
@@ -20,7 +21,7 @@ import { durationLabel } from './timeInput'
 type Range = 'week' | 'next' | '7' | '14'
 const RANGES: { id: Range; label: string }[] = [{ id: 'week', label: 'The rest of this week' }, { id: 'next', label: 'Next week' }, { id: '7', label: 'The next 7 days' }, { id: '14', label: 'The next 14 days' }]
 
-export default function FreeSlots({ calendars, today, now, tz, onCreate, onClose }: { calendars: CalendarRow[]; today: PlainDate; now: number; tz: string; onCreate: (d: DraftInit) => void; onClose: () => void }) {
+export default function FreeSlots({ open, calendars, today, now, tz, onCreate, onClose }: { open: boolean; calendars: CalendarRow[]; today: PlainDate; now: number; tz: string; onCreate: (d: DraftInit) => void; onClose: () => void }) {
   const s = useSettings()
   const [range, setRange] = useState<Range>('7')
   const [length, setLength] = useState(30)
@@ -66,9 +67,7 @@ export default function FreeSlots({ calendars, today, now, tz, onCreate, onClose
   }
 
   return (
-    <ModalOverlay isOpen isDismissable onOpenChange={(v) => !v && onClose()} className="drawer-overlay fixed inset-0 z-50 grid place-items-center bg-black/30 p-3">
-      <Modal className="@container details shadow-pop flex max-h-[88dvh] w-full max-w-lg flex-col rounded-(--radius-lg) bg-raised outline-none">
-        <Dialog aria-label="Find a free slot" className="flex min-h-0 flex-col gap-4 p-5 outline-none">
+    <Popup open={open} onClose={onClose} label="Find a free slot" width="max-w-lg" className="@container flex min-h-0 flex-col gap-4">
           <div className="flex items-center justify-between">
             <Heading slot="title" className="text-base font-semibold">Find a free slot</Heading>
             <Button aria-label="Close" onPress={onClose} className="grid size-8 place-items-center rounded-md text-muted outline-none hover:bg-hover hover:text-fg data-focus-visible:ring-2 data-focus-visible:ring-focus"><Close /></Button>
@@ -127,8 +126,6 @@ export default function FreeSlots({ calendars, today, now, tz, onCreate, onClose
               <Button isDisabled={!text} onPress={() => void copy()} className="btn btn-primary shrink-0"><Copy className="size-3.5" /> Copy</Button>
             </div>
           </div>
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
+    </Popup>
   )
 }

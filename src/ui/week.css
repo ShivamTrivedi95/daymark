@@ -10,9 +10,23 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  overflow: hidden auto;
-  touch-action: pan-y;
+  overflow: auto;
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+  /* Sideways it settles on a day, or on a week. The hour column stays where it is, so days line up beside it. */
+  container-type: inline-size;
+  scroll-snap-type: x mandatory;
+  scroll-padding-left: var(--gutter);
+  /* Its own layer, so sliding moves a picture that is already painted instead of painting every event again. */
+  will-change: scroll-position;
+  outline-offset: -2px;
+  background: var(--bg);
 }
+/* A row of days has no end, so a bar along the bottom would mean nothing. The one for the hours stays. */
+.time-grid.time-grid { scrollbar-width: auto; scrollbar-color: auto; }
+.time-grid::-webkit-scrollbar { width: 0.625rem; height: 0; }
+.time-grid::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 99px; background: var(--line-strong) content-box; }
+@supports not selector(::-webkit-scrollbar) { .time-grid.time-grid { scrollbar-width: none; } }
 .time-grid[data-second-zone] { --gutter: 8rem; }
 
 .wk-2xs { font-size: 0.6875rem; line-height: 1rem; }
@@ -21,13 +35,24 @@
 .wk-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ---- Day names and the all-day strip, pinned while the hours scroll under them */
+.wk-track { --col: calc((100cqw - var(--gutter)) / var(--days)); position: relative; width: calc(var(--gutter) + var(--cells) * var(--col)); }
+.wk-row { display: flex; }
+/* The hour column. Its edge is the first day's line, drawn here so it's whole from top to bottom and never moves. */
+.wk-pin { position: sticky; left: 0; z-index: 25; flex: 0 0 var(--gutter); width: var(--gutter); background: var(--bg); box-shadow: 1px 0 0 var(--line); }
+.wk-lane { position: relative; flex: 1; min-width: 0; }
+.wk-cell, .wk-over, .wk-stop { position: absolute; left: calc(var(--i) * var(--col)); width: calc(var(--n) * var(--col)); }
+.wk-stop { top: 0; height: 1px; pointer-events: none; scroll-snap-align: start; }
+.wk-stop[data-whole] { scroll-snap-stop: always; }
 .wk-head { position: sticky; top: 0; z-index: 30; background: var(--bg); }
-.wk-cols { display: grid; grid-template-columns: var(--gutter) repeat(var(--days), minmax(0, 1fr)); }
-.wk-zone { display: flex; align-items: flex-end; justify-content: flex-end; white-space: nowrap; padding: 0 0.5rem 0.375rem 0; color: var(--subtle); }
-.time-grid[data-compact] .wk-zone { display: none; }
+.wk-names { height: 2.75rem; }
+.time-grid[data-compact] .wk-names { height: 3.875rem; }
+/* The zone sits on the same line of text as the day names: the hidden character is as tall as a date. */
+.wk-zone { display: flex; align-items: baseline; justify-content: flex-end; white-space: nowrap; padding: 0.625rem 0.5rem 0 0; color: var(--subtle); }
+.wk-zone::before { content: '0'; width: 0; visibility: hidden; font-size: 1.0625rem; line-height: 1.75rem; }
+.time-grid[data-compact] .wk-zone > * { display: none; }
 .wk-zone > .wk-truncate { width: 3.5rem; text-align: right; }
 .wk-zone > .wk-truncate + .wk-truncate { width: 3.75rem; }
-.wk-day { display: flex; align-items: baseline; gap: 0.375rem; padding: 0.625rem 0.5rem 0.375rem; color: var(--fg); }
+.wk-day { top: 0; bottom: 0; display: flex; align-items: baseline; gap: 0.375rem; padding: 0.625rem 0.5rem 0; color: var(--fg); border-left: 1px solid var(--line); }
 .time-grid[data-compact] .wk-day { flex-direction: column; align-items: center; gap: 0.125rem; }
 .wk-name { font-weight: 500; text-transform: uppercase; letter-spacing: 0.025em; color: var(--muted); }
 .wk-date { display: grid; place-items: center; min-width: 1.75rem; padding: 0 0.25rem; border-radius: 999px; font-size: 1.0625rem; font-weight: 600; line-height: 1.75rem; }
@@ -35,21 +60,26 @@
 .wk-day[data-today] .wk-name { color: var(--accent-text); }
 .wk-day[data-today] .wk-date { background: var(--accent); color: var(--accent-fg); }
 
-.wk-allday { border-bottom: 1px solid var(--line-strong); }
-.wk-allday-label { display: flex; align-items: flex-start; justify-content: flex-end; padding: 0.25rem 0.5rem 0 0; color: var(--subtle); }
-.wk-strip { position: relative; grid-column: 2 / -1; display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); min-height: calc(var(--rows) * (var(--allday-row) + 2px) + 6px); }
-.wk-strip > .wk-cell { grid-row: 1 / -1; border-left: 1px solid var(--line); }
-.wk-bars { position: absolute; inset: 3px 0 auto; display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); grid-auto-rows: var(--allday-row); row-gap: 2px; pointer-events: none; }
+.wk-allday { height: calc(var(--rows) * (var(--allday-row) + 2px) + 6px); border-bottom: 1px solid var(--line-strong); transition: height var(--dur-quick) var(--ease-out); }
+.wk-allday > .wk-lane { overflow: clip; }
+.wk-allday-label { display: flex; align-items: flex-start; justify-content: flex-end; padding: calc(3px + (var(--allday-row) - 1rem) / 2) 0.5rem 0 0; color: var(--subtle); }
+.time-grid[data-compact] .wk-allday-label { padding-right: 0.25rem; }
+.wk-allday-cell { top: 0; bottom: 0; border-left: 1px solid var(--line); }
+.wk-bar, .wk-more { top: calc(3px + var(--row) * (var(--allday-row) + 2px)); height: var(--allday-row); }
 .wk-more { padding: 0 0.375rem; font-weight: 500; color: var(--muted); }
 .time-grid .wk-bar {
-  pointer-events: auto; display: flex; align-items: center; gap: 0.375rem; min-width: 0; margin: 0 3px; padding: 0 0.5rem;
+  display: flex; align-items: center; gap: 0.375rem; min-width: 0; margin: 0 2px 0 3px; padding: 0 0.5rem; width: calc(var(--n) * var(--col) - 5px);
   border-radius: 5px; text-align: left; font-weight: 600; font-size: 0.6875rem; line-height: 1rem; color: var(--ev-t); background: var(--ev-f);
+  overflow: clip;
 }
+/* A long event keeps its name in view while its first day scrolls away. */
+.wk-bar > span { position: sticky; left: calc(var(--gutter) + 0.5rem); }
 .wk-bar::before { content: ''; flex-shrink: 0; width: 0.375rem; height: 0.375rem; border-radius: 99px; background: var(--ev-s); }
-.wk-bar[data-free] { background: color-mix(in oklab, var(--ev-f) 55%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ev-s) 45%, transparent); }
-.wk-bar[data-cut-start] { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.wk-bar[data-free] { background: color-mix(in oklab, var(--ev-f) 55%, var(--bg)); border: 1px solid color-mix(in oklab, var(--ev-s) 45%, transparent); }
+.time-grid .wk-bar[data-cut-start] { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: 0; border-left: 0; width: calc(var(--n) * var(--col) - 2px); }
 .wk-bar[data-cut-start]::before, .wk-bar[data-draft]::before { display: none; }
-.wk-bar[data-cut-end] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.time-grid .wk-bar[data-cut-end] { border-top-right-radius: 0; border-bottom-right-radius: 0; margin-right: 0; border-right: 0; width: calc(var(--n) * var(--col) - 3px); }
+.time-grid .wk-bar[data-cut-start][data-cut-end] { width: calc(var(--n) * var(--col)); }
 .time-grid .wk-bar[data-draft] { pointer-events: none; outline: 1.5px dashed var(--ev-s); outline-offset: -1.5px; }
 
 /* ---- Hours and days */
@@ -58,16 +88,15 @@
 .wk-hour > span { position: absolute; top: -0.5rem; right: 0.5rem; white-space: nowrap; color: var(--subtle); }
 .wk-hour > .wk-second { right: 4.25rem; }
 .time-grid[data-compact] .wk-hour > span { right: 0.375rem; }
-.wk-columns { display: contents; }
-.wk-column { position: relative; isolation: isolate; border-left: 1px solid var(--line); }
+.wk-column { top: 0; bottom: 0; isolation: isolate; border-left: 1px solid var(--line); }
 .wk-off { position: absolute; inset-inline: 0; background: var(--sunken); }
 .wk-line { position: relative; height: var(--hour); }
 .wk-line + .wk-line { border-top: 1px solid var(--line); }
 .wk-events { position: absolute; inset: 0 0.375rem 0 0; }
 .wk-now { position: absolute; inset-inline: 0; z-index: 10; pointer-events: none; }
-.wk-now::before { content: ''; position: absolute; left: -5px; top: -4.5px; width: 9px; height: 9px; border-radius: 99px; background: var(--now); }
+.wk-now::before { content: ''; position: absolute; left: 0; top: -4.5px; width: 9px; height: 9px; border-radius: 99px; background: var(--now); }
 .wk-now::after { content: ''; display: block; height: 2px; translate: 0 -50%; background: var(--now); }
-.wk-over { position: absolute; inset: 0; z-index: 20; pointer-events: none; }
+.wk-over { top: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); pointer-events: none; }
 .wk-over > div { position: relative; grid-row: 1; }
 
 /* ---- What's written in an event */
@@ -90,9 +119,6 @@
   Event blocks. One shared rule set instead of inline styles, so a week with 2,000 events
   recalculates styles from a handful of classes. Position comes in as plain numbers.
 */
-.swipes { touch-action: pan-y; }
-[data-swiping] [data-slide] { translate: var(--swipe, 0); }
-[data-swiping='back'] [data-slide] { transition: translate 200ms var(--ease-out); }
 
 .ev, .ev-handles {
   --indent: min(15%, 1.75rem);

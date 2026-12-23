@@ -22,11 +22,8 @@
 .daymark-week.daymark-week.dark { color-scheme: dark; }
 .daymark-week.daymark-week.light { color-scheme: light; }
 .daymark-week > .wk-frame { display: flex; flex-direction: column; height: 100%; min-height: inherit; }
-.daymark-week .time-grid { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .daymark-week .time-grid[data-compact] { --gutter: 2.75rem; }
 .daymark-week :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.daymark-week [data-swiping] [data-slide] { translate: var(--swipe, 0); }
-.daymark-week [data-swiping='back'] [data-slide] { transition: translate 200ms var(--ease-out); }
 @media (prefers-reduced-motion: reduce) { .daymark-week { --dur-quick: 0ms; } }
 /* Daymark gets these from its own reset. */
 .daymark-week :where(*, ::before, ::after) { box-sizing: border-box; }

@@ -17,6 +17,9 @@ export function toast(message: string, action?: Toast['action'], ms = 6000) {
   emit()
 }
 
+/** A message with something to press that a reload would lose, such as Undo. */
+export const waitingToast = () => !!current?.action && current.action.label !== 'Reload'
+
 export function dismiss() {
   current = null
   emit()

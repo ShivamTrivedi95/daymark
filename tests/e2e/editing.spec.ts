@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test'
 async function open(page: Page) {
   await page.addInitScript(() => localStorage.setItem('daymark:settings', JSON.stringify({ mode: 'dark', firstDay: 1, hour12: true })))
   await page.goto('/')
-  await page.getByTestId('grid').locator('[role=group] button').first().waitFor()
+  await page.getByTestId('grid').locator('[data-day-col] button').first().waitFor()
 }
 
 /** The centre of a time slot in a day column: `day` 0–6, `hour` in the day. */
@@ -136,12 +136,17 @@ test('no accessibility problems in the editor and palette', async ({ page }) => 
   await grid(page).getByRole('button', { name: /^Design review/ }).first().click()
   await page.keyboard.press('e')
   await expect(page.getByRole('textbox', { name: 'Title' })).toBeFocused()
+  // Colours are measured once nothing is fading.
+  const still = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'))
+  await still()
   let r = await new AxeBuilder({ page }).include('[role=dialog]').analyze()
   expect(r.violations.map((v) => `${v.id}: ${v.nodes[0]?.target}`)).toEqual([])
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.keyboard.press('Control+k')
   await expect(page.getByRole('dialog').getByRole('combobox').or(page.getByRole('dialog').getByRole('textbox')).or(page.getByRole('dialog').getByRole('searchbox')).first()).toBeVisible()
+  await still()
   r = await new AxeBuilder({ page }).include('[role=dialog]').analyze()
   expect(r.violations.map((v) => `${v.id}: ${v.nodes[0]?.target}`)).toEqual([])
 })
@@ -163,7 +168,7 @@ test.describe('the editor opens in the middle', () => {
     test(`for a new event low in the day, on a ${height} px tall window`, async ({ page }) => {
       await page.setViewportSize({ width: 1280, height })
       await page.goto('/')
-      await page.locator('.ev').first().waitFor()
+      await page.locator('[data-day-col] .ev').first().waitFor()
       const col = (await page.locator('[data-day-col]').last().boundingBox())!
       // The gap beside the events in the last column, near the bottom of the window.
       await page.mouse.click(col.x + col.width - 3, height - 12)
@@ -172,9 +177,9 @@ test.describe('the editor opens in the middle', () => {
   for (const view of ['week', 'month'])
     test(`on a double click in ${view} view, and gives focus back`, async ({ page }) => {
       await page.goto('/')
-      await page.locator('.ev').first().waitFor()
+      await page.locator('[data-day-col] .ev').first().waitFor()
       if (view === 'month') await page.keyboard.press('m')
-      const event = page.locator(view === 'month' ? '[data-month-item]' : '.ev', { hasText: 'Standup' }).first()
+      const event = page.locator(view === 'month' ? '[data-month-item]' : '[data-day-col] .ev', { hasText: 'Standup' }).first()
       await event.dblclick()
       await centred(page)
       await expect(editor(page).getByRole('textbox', { name: 'Title' })).toHaveValue('Standup')
@@ -184,7 +189,7 @@ test.describe('the editor opens in the middle', () => {
     })
   test('from the details, with E', async ({ page }) => {
     await page.goto('/')
-    await page.locator('.ev', { hasText: 'Standup' }).first().click()
+    await page.locator('[data-day-col] .ev', { hasText: 'Standup' }).first().click()
     await page.getByRole('dialog', { name: 'Standup' }).waitFor()
     await page.keyboard.press('e')
     await centred(page)

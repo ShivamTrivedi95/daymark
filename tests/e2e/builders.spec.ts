@@ -17,7 +17,7 @@ const serve = (page: Page, body: () => string) => page.route(LINK, (r) => r.fulf
 
 async function start(page: Page, path = '/') {
   await page.goto(path)
-  await page.getByTestId('grid').locator('[role=group] button').first().waitFor()
+  await page.getByTestId('grid').locator('[data-day-col] button').first().waitFor()
 }
 async function follow(page: Page) {
   await start(page, `/#follow=${encodeURIComponent(LINK.replace('https', 'webcal'))}`)
@@ -25,7 +25,7 @@ async function follow(page: Page) {
   await page.getByRole('button', { name: 'Follow', exact: true }).click()
   await expect(page.getByTestId('grid').getByText('Kick-off')).toBeVisible()
 }
-const event = (page: Page, name: string) => page.locator('.ev', { hasText: name })
+const event = (page: Page, name: string) => page.locator('[data-day-col] .ev', { hasText: name })
 
 test.describe('following a calendar link', () => {
   test('follows, stays read-only, updates, and stops', async ({ page }) => {
@@ -89,7 +89,7 @@ test('day names sit over their own columns on a phone', async ({ page }) => {
   const off = await page.evaluate(() => {
     const left = (s: string) => [...document.querySelectorAll(s)].map((e) => e.getBoundingClientRect().left)
     const cols = left('[data-day-col]')
-    return Math.max(...left('.wk-day').map((x, i) => Math.abs(x - cols[i])))
+    return Math.max(...left('.wk-day:not([inert])').map((x, i) => Math.abs(x - cols[i])))
   })
   expect(off).toBeLessThan(1.5)
 })
@@ -98,10 +98,10 @@ test.describe('the week view on its own', () => {
   const week = (page: Page) => page.getByRole('region', { name: 'Example week' })
   test.beforeEach(async ({ page }) => {
     await page.goto('/docs/')
-    await week(page).locator('.ev').first().waitFor()
+    await week(page).locator('[data-day-col] .ev').first().waitFor()
   })
   const drag = async (page: Page, name: string, dy: number) => {
-    const b = week(page).locator('.ev', { hasText: name })
+    const b = week(page).locator('[data-day-col] .ev', { hasText: name })
     const r = (await b.boundingBox())!
     await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2)
     await page.mouse.down()
@@ -117,7 +117,7 @@ test.describe('the week view on its own', () => {
     expect(fixed.to).toBe(fixed.from)
   })
   test('moves with the keyboard and keeps focus, and deletes', async ({ page }) => {
-    const e = week(page).locator('.ev', { hasText: 'Lunch with Sam' })
+    const e = week(page).locator('[data-day-col] .ev', { hasText: 'Lunch with Sam' })
     const y = (await e.boundingBox())!.y
     await e.focus()
     await page.keyboard.press('Alt+ArrowDown')
@@ -129,9 +129,9 @@ test.describe('the week view on its own', () => {
   test('zooms and moves on its own, without the page', async ({ page }) => {
     const grid = page.getByRole('region', { name: 'Week with buttons' })
     await grid.scrollIntoViewIfNeeded()
-    const first = await grid.locator('.wk-day').first().getAttribute('aria-label')
+    const first = await grid.locator('.wk-day:not([inert])').first().getAttribute('aria-label')
     await page.getByRole('button', { name: 'Later' }).click()
-    await expect(grid.locator('.wk-day').first()).not.toHaveAttribute('aria-label', first!)
+    await expect(grid.locator('.wk-day:not([inert])').first()).not.toHaveAttribute('aria-label', first!)
     const height = () => grid.locator('[data-hour]').first().evaluate((e) => e.getBoundingClientRect().height)
     const before = await height()
     await grid.hover()
