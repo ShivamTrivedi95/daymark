@@ -21,10 +21,10 @@ With shadcn, which copies the source into your project:
 npx shadcn@latest add https://shivamtrivedi95.github.io/daymark/r/week-view.json
 ```
 
-Or as a package:
+Or as a package: [download it](https://shivamtrivedi95.github.io/daymark/r/daymark-week.tgz) into your project, then install the file.
 
 ```
-npm install https://shivamtrivedi95.github.io/daymark/r/daymark-week.tgz
+npm install ./daymark-week.tgz
 ```
 
 ## Use

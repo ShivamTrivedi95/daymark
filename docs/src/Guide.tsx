@@ -163,8 +163,8 @@ export function Guide() {
           <h2>Install</h2>
           <p>With shadcn, which copies the source into your project so you can change it:</p>
           <Code label="Install with shadcn">{`npx shadcn@latest add ${SITE}/r/week-view.json`}</Code>
-          <p>Or as a package, with its own stylesheet and no Tailwind:</p>
-          <Code label="Install as a package">{`npm install ${SITE}/r/daymark-week.tgz`}</Code>
+          <p>Or as a package, with its own stylesheet and no Tailwind. <a href={`${SITE}/r/daymark-week.tgz`} download>Download it</a> into your project, then install the file:</p>
+          <Code label="Install as a package">npm install ./daymark-week.tgz</Code>
           <p>Then give it a parent with a height:</p>
           <Code label="First use">{`
 import { useState } from 'react'

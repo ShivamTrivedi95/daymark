@@ -43,8 +43,10 @@ The week view is a React component: drag, resize, keyboard, touch, pen, readable
 npx shadcn@latest add https://shivamtrivedi95.github.io/daymark/r/week-view.json
 ```
 
+Or [download the package](https://shivamtrivedi95.github.io/daymark/r/daymark-week.tgz) into your project and install the file:
+
 ```
-npm install https://shivamtrivedi95.github.io/daymark/r/daymark-week.tgz
+npm install ./daymark-week.tgz
 ```
 
 It's the same file Daymark draws its own week with, not a copy. It's been installed both ways into separate projects, one with no Tailwind and one with a clashing theme. **[Guide and live examples](https://shivamtrivedi95.github.io/daymark/docs/)**
