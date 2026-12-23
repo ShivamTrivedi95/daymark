@@ -158,13 +158,17 @@ test.describe('density and zoom', () => {
     const timeAt = () => page.evaluate((py) => { const c = document.querySelector('[data-day-col]')!.getBoundingClientRect(); return (py - c.top) / document.querySelector('[data-hour]')!.getBoundingClientRect().height }, y)
     await page.mouse.move(box.x + 300, y)
     const before = await hour(page)
+    const zoomTo = (times: number) =>
+      expect(async () => {
+        await page.keyboard.down('Control')
+        await page.mouse.wheel(0, -20)
+        await page.keyboard.up('Control')
+        expect(await hour(page)).toBeGreaterThan(before * times)
+      }).toPass()
+    // Zooming loads just after the page, and until then the wheel only scrolls: measure once it answers.
+    await zoomTo(1.05)
     const at = await timeAt()
-    await expect(async () => {
-      await page.keyboard.down('Control')
-      await page.mouse.wheel(0, -20)
-      await page.keyboard.up('Control')
-      expect(await hour(page)).toBeGreaterThan(before * 1.3)
-    }).toPass()
+    await zoomTo(1.3)
     expect(Math.abs((await timeAt()) - at)).toBeLessThan(0.1)
     await expect.poll(async () => (await saved(page)).zoom?.[7]).toBeGreaterThan(1.2)
     const week = await hour(page)

@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { Button, Dialog, Heading, Modal, ModalOverlay, Popover } from 'react-aria-components'
 import { MenuButton, Menus } from './MenuButton'
 import { db } from '../data/db'
@@ -172,19 +172,29 @@ function pullDown(e: React.PointerEvent<HTMLElement>, close: () => void) {
 }
 
 export function EventPanel({ state, anchor, calendars, tz, hour12, firstDay, sheet, dock, onChange, onDraft }: Props) {
-  const o = state?.occurrence
+  // What was open stays drawn while it animates out, so it doesn't empty on the way. Each opening starts a fresh form.
+  const [last, setLast] = useState({ state, id: 0 })
+  if (state && state !== last.state) setLast({ state, id: last.id + 1 })
+  const shown = state ?? last.state
+  const o = shown?.occurrence
   const row = useLiveQuery(() => (o ? db.events.get(o.eventId) : undefined), [o?.eventId])
   const calendar = calendars.find((c) => c.id === o?.calendarId)
   const close = () => (onChange(null), onDraft(null))
   const onOpenChange = (v: boolean) => !v && close()
-  const editing = state?.kind === 'edit'
+  const editing = shown?.kind === 'edit'
+  // Editing usually starts from the details, which are gone by the time it ends, so focus goes back to the event itself.
+  useEffect(() => {
+    if (state) return
+    const id = setTimeout(() => document.activeElement === document.body && (anchor.current as HTMLElement | null)?.focus({ preventScroll: true }), 300)
+    return () => clearTimeout(id)
+  }, [state, anchor])
   const label = editing ? (o ? `Edit ${o.title || 'event'}` : 'New event') : (o?.title ?? 'Event')
 
-  const body = !state ? null : state.kind === 'view' ? (
-    <View o={state.occurrence} row={row} calendar={calendar} tz={tz} hour12={hour12} onEdit={() => onChange({ kind: 'edit', occurrence: state.occurrence })} onClose={close} />
+  const body = !shown ? null : shown.kind === 'view' ? (
+    <View o={shown.occurrence} row={row} calendar={calendar} tz={tz} hour12={hour12} onEdit={() => onChange({ kind: 'edit', occurrence: shown.occurrence })} onClose={close} />
   ) : (
-    <Suspense fallback={<div className="h-80" />}>
-      <EventEditor occurrence={state.occurrence} init={state.init} calendars={calendars.filter(isOwn)} tz={tz} hour12={hour12} firstDay={firstDay} onDone={close} onDraft={onDraft} />
+    <Suspense fallback={<div className="h-[28rem]" />}>
+      <EventEditor key={last.id} occurrence={shown.occurrence} init={shown.init} calendars={calendars.filter(isOwn)} tz={tz} hour12={hour12} firstDay={firstDay} onDone={close} onDraft={onDraft} />
     </Suspense>
   )
 
@@ -205,6 +215,16 @@ export function EventPanel({ state, anchor, calendars, tz, hour12, firstDay, she
       </ModalOverlay>
     )
 
+  // Editing and new events open in the middle: the form is tall, and beside an event low in the day it ran off the screen.
+  if (editing)
+    return (
+      <ModalOverlay isOpen={!!state} isDismissable onOpenChange={onOpenChange} className="drawer-overlay fixed inset-0 z-50 grid place-items-center bg-black/30 p-3">
+        <Modal className="details shadow-pop max-h-[calc(100dvh-1.5rem)] w-full max-w-[27rem] overflow-y-auto rounded-(--radius-lg) bg-raised p-5 outline-none scroll-quiet">
+          <Dialog aria-label={label} className="outline-none">{body}</Dialog>
+        </Modal>
+      </ModalOverlay>
+    )
+
   return (
     <Popover
       triggerRef={anchor}
@@ -214,7 +234,7 @@ export function EventPanel({ state, anchor, calendars, tz, hour12, firstDay, she
       offset={8}
       // Clicking another event while one is open should open that one, not just close this one.
       shouldCloseOnInteractOutside={(el) => !el.closest('.ev, [data-allday], [data-month-item], [data-agenda-item]')}
-      className={`details shadow-pop max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-(--radius-lg) bg-raised p-4 outline-none scroll-quiet ${editing ? 'w-[25rem]' : 'w-[22rem]'}`}
+      className="details shadow-pop w-[22rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-(--radius-lg) bg-raised p-4 outline-none scroll-quiet"
     >
       <Dialog aria-label={label} className="outline-none">{body}</Dialog>
     </Popover>

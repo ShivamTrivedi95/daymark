@@ -29,7 +29,7 @@ export function attachGestures(el: HTMLElement, get: () => Options): () => void 
     el.scrollTop += at * (hour() / before - 1)
     el.dispatchEvent(new CustomEvent('zoomed'))
     clearTimeout(commit)
-    commit = window.setTimeout(() => get().onZoom?.(zoom), 180)
+    commit = window.setTimeout(() => onZoom(zoom), 180) // The view that was zoomed, even if another is showing by then.
   }
   if (get().onZoom)
     on('wheel', (e) => {

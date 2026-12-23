@@ -145,3 +145,49 @@ test('no accessibility problems in the editor and palette', async ({ page }) => 
   r = await new AxeBuilder({ page }).include('[role=dialog]').analyze()
   expect(r.violations.map((v) => `${v.id}: ${v.nodes[0]?.target}`)).toEqual([])
 })
+
+test.describe('the editor opens in the middle', () => {
+  const editor = (page: Page) => page.getByRole('dialog', { name: /new event|^Edit/i })
+  async function centred(page: Page) {
+    await editor(page).getByRole('button', { name: 'Save' }).waitFor()
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'))
+    const box = await editor(page).evaluate((d) => {
+      const r = d.parentElement!.getBoundingClientRect()
+      return { x: r.x + r.width / 2 - innerWidth / 2, y: r.y + r.height / 2 - innerHeight / 2, top: r.top, bottom: innerHeight - r.bottom }
+    })
+    expect(Math.abs(box.x)).toBeLessThan(8)
+    expect(Math.abs(box.y)).toBeLessThan(2)
+    expect(Math.min(box.top, box.bottom)).toBeGreaterThanOrEqual(0)
+  }
+  for (const height of [800, 460])
+    test(`for a new event low in the day, on a ${height} px tall window`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height })
+      await page.goto('/')
+      await page.locator('.ev').first().waitFor()
+      const col = (await page.locator('[data-day-col]').last().boundingBox())!
+      // The gap beside the events in the last column, near the bottom of the window.
+      await page.mouse.click(col.x + col.width - 3, height - 12)
+      await centred(page)
+    })
+  for (const view of ['week', 'month'])
+    test(`on a double click in ${view} view, and gives focus back`, async ({ page }) => {
+      await page.goto('/')
+      await page.locator('.ev').first().waitFor()
+      if (view === 'month') await page.keyboard.press('m')
+      const event = page.locator(view === 'month' ? '[data-month-item]' : '.ev', { hasText: 'Standup' }).first()
+      await event.dblclick()
+      await centred(page)
+      await expect(editor(page).getByRole('textbox', { name: 'Title' })).toHaveValue('Standup')
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      if (view === 'week') await expect(event).toBeFocused()
+    })
+  test('from the details, with E', async ({ page }) => {
+    await page.goto('/')
+    await page.locator('.ev', { hasText: 'Standup' }).first().click()
+    await page.getByRole('dialog', { name: 'Standup' }).waitFor()
+    await page.keyboard.press('e')
+    await centred(page)
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+  })
+})

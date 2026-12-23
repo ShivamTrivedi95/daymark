@@ -131,10 +131,28 @@ export function App() {
     panelOpen.current = !!st
     setPanelState(st)
   }, [])
-  const onOpen = useCallback((o: Occurrence, el: HTMLElement) => ((panelAnchor.current = el), setDraft(null), setPanel({ kind: 'view', occurrence: o })), [setPanel])
+  const opened = useRef<{ o: Occurrence; el: HTMLElement; at: number } | null>(null)
+  const onOpen = useCallback((o: Occurrence, el: HTMLElement) => {
+    panelAnchor.current = el
+    opened.current = { o, el, at: performance.now() }
+    setDraft(null)
+    setPanel({ kind: 'view', occurrence: o })
+  }, [setPanel])
   const locked = useMemo(() => new Set(calendars?.filter((c) => c.link).map((c) => c.id)), [calendars])
   const isLocked = useCallback((o: Occurrence) => locked.has(o.calendarId), [locked])
   const onEdit = useCallback((o: Occurrence, el: HTMLElement) => ((panelAnchor.current = el), setDraft(null), setPanel({ kind: locked.has(o.calendarId) ? 'view' : 'edit', occurrence: o })), [setPanel, locked])
+  // A double click edits. Its first click has already opened the details, which cover the page, so the second
+  // never reaches the event; it's caught here instead, in every view.
+  useEffect(() => {
+    const twice = (e: MouseEvent) => {
+      const was = opened.current
+      if (!was || performance.now() - was.at > 700) return
+      const r = was.el.getBoundingClientRect()
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) onEdit(was.o, was.el)
+    }
+    window.addEventListener('dblclick', twice)
+    return () => window.removeEventListener('dblclick', twice)
+  }, [onEdit])
   const onCreate = useCallback((init: DraftInit, tap?: boolean, el?: HTMLElement) => {
     // The first click outside an open panel closes it, like every popover; it doesn't also start a new event.
     if (tap && (panelOpen.current || performance.now() - closedAt.current < 350)) return setPanel(null)
@@ -142,7 +160,6 @@ export function App() {
     setDraft(init)
     setPanel({ kind: 'edit', init })
   }, [setPanel])
-  const draftRef = useCallback((el: HTMLElement | null) => void (el && (panelAnchor.current = el)), [])
   const newEvent = useCallback(() => {
     // The next half hour today, or 9 AM on the first day shown when today isn't on screen.
     const shown = visible.some((d) => d.equals(today)) || view === 'month' || view === 'year' ? today : visible[0]
@@ -438,7 +455,6 @@ export function App() {
             onEdit={onEdit}
             onCreate={onCreate}
             draft={draft}
-            draftRef={draftRef}
           />
         )}
 
