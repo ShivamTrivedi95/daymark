@@ -10,7 +10,8 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  /* Always a scrollbar for the hours: with `auto`, Chrome can miss it when it works out `cqw`, and draw every day too wide. */
+  overflow: auto scroll;
   overscroll-behavior: none;
   touch-action: pan-x pan-y;
   /* Sideways it settles on a day, or on a week. The hour column stays where it is, so days line up beside it. */

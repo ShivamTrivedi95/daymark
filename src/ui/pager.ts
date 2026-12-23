@@ -162,23 +162,27 @@ export function usePager({ scroller, index, per, step, spare, onIndex, onJump }:
     el.addEventListener('touchstart', take, { passive: true, signal: off.signal })
     el.addEventListener('wheel', (e) => e.deltaX && take(), { passive: true, signal: off.signal })
     // Turning the phone or resizing the window changes how wide a day is, not which one you're on.
-    let width = el.clientWidth
+    const track = el.firstElementChild!
+    let width = track.clientWidth
     const watch = new ResizeObserver(() => {
-      if (el.clientWidth === width) return
-      width = el.clientWidth
+      if (track.clientWidth === width) return
+      width = track.clientWidth
       s.going = null
       el.scrollLeft = left(s.index)
       s.left = el.scrollLeft
     })
-    watch.observe(el)
+    watch.observe(track)
     return () => (off.abort(), watch.disconnect(), clearTimeout(idle))
   }, [scroller])
 
   return { cells, stops, at: (c) => c - origin + REACH, track: { '--cells': REACH * 2 + per } as CSSProperties }
 }
 
-/** The width of one cell: what the scroller shows, less anything pinned at its left edge. */
+/**
+ * The width of one cell, measured from the track as it's drawn. Working it out again from the scroller could differ by
+ * a few pixels, which is days off this far along the track: every scroll would then report a new date, and set off another.
+ */
 function cell(el: HTMLElement, per: number): number {
-  const pinned = el.querySelector<HTMLElement>('[data-pinned]')?.offsetWidth ?? 0
-  return (el.clientWidth - pinned) / per
+  const pinned = el.querySelector<HTMLElement>('[data-pinned]')?.getBoundingClientRect().width ?? 0
+  return (el.firstElementChild!.getBoundingClientRect().width - pinned) / (REACH * 2 + per)
 }
