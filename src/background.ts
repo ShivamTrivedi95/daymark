@@ -65,6 +65,8 @@ async function goOffline() {
     toast('A new version of Daymark is ready', {
       label: 'Reload',
       run: () => {
+        // Another tab has switched already, so there's no change left to wait for.
+        if (w.state !== 'installed') return location.reload()
         navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true })
         w.postMessage('update')
       },

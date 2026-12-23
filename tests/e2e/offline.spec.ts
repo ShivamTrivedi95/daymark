@@ -66,6 +66,24 @@ test('offers a new version, and only switches when asked', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => caches.keys())).toEqual([expect.stringMatching(/^daymark-next-/)])
 })
 
+test('switches from every open tab, even when another one switched first', async ({ page, context }) => {
+  await install(page)
+  await page.reload()
+  await block(page).waitFor()
+  const other = await context.newPage()
+  await other.goto(url)
+  await block(other).waitFor()
+  release = 'next-'
+  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())!.update())
+  for (const p of [page, other]) await expect(p.getByText('A new version of Daymark is ready')).toBeVisible()
+  await Promise.all([other.waitForEvent('load'), other.getByRole('button', { name: 'Reload' }).click()])
+  await expect(block(other)).toBeVisible()
+  // This tab isn't reloaded under you, but its button still works.
+  await expect(page.getByText('A new version of Daymark is ready')).toBeVisible()
+  await Promise.all([page.waitForEvent('load', { timeout: 5000 }), page.getByRole('button', { name: 'Reload' }).click()])
+  await expect(block(page)).toBeVisible()
+})
+
 test('takes a calendar shared from another app', async ({ page }) => {
   await install(page)
   const ics = readFileSync('tests/fixtures/google.ics', 'utf8')
