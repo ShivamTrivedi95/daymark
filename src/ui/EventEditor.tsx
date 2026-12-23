@@ -6,14 +6,19 @@ import {
   ListBox, ListBoxItem, Popover, Radio, RadioGroup, Select, SelectValue, Switch, TextArea, TextField,
 } from 'react-aria-components'
 import { db } from '../data/db'
-import { saveEvent, deleteOccurrence, type EventFields } from '../data/mutations'
+import { saveEvent, deleteOccurrence, type EventFields, type Scope } from '../data/mutations'
 import type { CalendarRow, EventRow, Occurrence } from '../engine/model'
+import { shiftRule } from '../engine/series'
 import { msToWall, wallToMs } from '../engine/time'
 import { Temporal } from '../lib/temporal'
+import { getSettings } from '../state/settings'
 import { EVENT_COLORS, type EventColor } from '../theme/engine'
 import type { DraftInit } from './EventPanel'
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Clock, Link, Notes, Pin, Repeat } from './icons'
+import { reminderLabel, timeRange, zoneCity } from './format'
+import { Bell, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Clock, Close, Globe, Link, Notes, Pin, Repeat } from './icons'
+import { MenuButton, Menus } from './MenuButton'
 import { durationLabel, minutesLabel, parseTime, repeatOptions } from './timeInput'
+import { ZonePicker } from './ZonePicker'
 
 /*
   The editor. Every field is reachable by keyboard and reads well to a screen reader; ⌘↵ saves, Esc cancels.
@@ -36,7 +41,10 @@ type Form = {
   busy: boolean
   color?: EventColor
   rrule?: string
-  scope: 'this' | 'all'
+  /** The zone the times above are written in. */
+  tz: string
+  reminders: number[]
+  scope: Scope
 }
 
 type Props = {
@@ -61,15 +69,17 @@ const DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
 export default function EventEditor({ occurrence: o, init, calendars, tz, hour12, firstDay, onDone, onDraft }: Props) {
   const row = useLiveQuery(() => (o ? db.events.get(o.eventId) : undefined), [o?.eventId])
   const writable = calendars
-  const fallbackCal = init?.calendarId ?? calendars.find((c) => c.visible)?.id ?? calendars[0]?.id ?? ''
+  const preferred = getSettings().defaultCalendar
+  const fallbackCal = init?.calendarId ?? calendars.find((c) => c.id === preferred)?.id ?? calendars.find((c) => c.visible)?.id ?? calendars[0]?.id ?? ''
+  const [zoneOpen, setZoneOpen] = useState(false)
 
   const [form, setForm] = useState<Form | null>(() => (o ? null : fromInit(init!, fallbackCal, tz)))
   // An existing event's form fills in once its row has loaded.
   if (!form && o && row) setForm(fromOccurrence(o, row, tz))
 
   const f = form
-  const startMs = f && !f.allDay ? wallToMs(wall(f.startDate, f.startMin), tz) : 0
-  const endMs = f && !f.allDay ? wallToMs(wall(f.endDate, f.endMin), tz) : 0
+  const startMs = f && !f.allDay ? wallToMs(wall(f.startDate, f.startMin), f.tz) : 0
+  const endMs = f && !f.allDay ? wallToMs(wall(f.endDate, f.endMin), f.tz) : 0
   const invalid = !f ? true : f.allDay ? f.endDate < f.startDate : endMs <= startMs
 
   // Draw a new event where it will land while its times are being chosen.
@@ -103,9 +113,10 @@ export default function EventEditor({ occurrence: o, init, calendars, tz, hour12
       busy: f.busy,
       color: f.color,
       rrule: instanceOfSeries && f.scope === 'this' ? undefined : f.rrule,
+      reminders: f.reminders.length ? f.reminders : undefined,
       ...(f.allDay
         ? { start: f.startDate, end: Temporal.PlainDate.from(f.endDate).add({ days: 1 }).toString(), tz: null }
-        : { start: msToWall(startMs, row?.tz ?? tz), end: msToWall(endMs, row?.tz ?? tz), tz: row?.tz ?? tz }),
+        : { start: msToWall(startMs, f.tz), end: msToWall(endMs, f.tz), tz: f.tz }),
     }
     onDone()
     await saveEvent(fields, tz, o ? { occurrence: o, scope: instanceOfSeries ? f.scope : 'all' } : undefined)
@@ -120,13 +131,21 @@ export default function EventEditor({ occurrence: o, init, calendars, tz, hour12
   // Moving the start keeps the length, so dragging 9:00–10:00 to 14:00 gives 14:00–15:00.
   const lengthMin = f.allDay ? 0 : Math.round((endMs - startMs) / 60_000)
   const setStart = (date: string, min: number) => {
+    // A new event's "weekly on Tuesday" follows its date to Wednesday. An existing series does this when it's saved.
+    const rrule = !o && f.rrule ? shiftRule(f.rrule, f.startDate, date) : f.rrule
     if (f.allDay) {
       const days = Temporal.PlainDate.from(f.startDate).until(f.endDate).days
-      return set({ startDate: date, endDate: Temporal.PlainDate.from(date).add({ days: Math.max(0, days) }).toString() })
+      return set({ rrule, startDate: date, endDate: Temporal.PlainDate.from(date).add({ days: Math.max(0, days) }).toString() })
     }
-    const end = split(wallToMs(wall(date, min), tz) + Math.max(15, lengthMin) * 60_000, tz)
-    set({ startDate: date, startMin: min, endDate: end.date, endMin: end.min })
+    const end = split(wallToMs(wall(date, min), f.tz) + Math.max(15, lengthMin) * 60_000, f.tz)
+    set({ rrule, startDate: date, startMin: min, endDate: end.date, endMin: end.min })
   }
+  const setAllDay = (allDay: boolean) => {
+    // Timed and all-day reminders mean different things, so switching starts them again from the default.
+    if (allDay) return set({ allDay, reminders: [], endDate: f.endMin === 0 && multiDay ? Temporal.PlainDate.from(f.endDate).subtract({ days: 1 }).toString() : f.endDate })
+    set({ allDay, reminders: startingReminders(false), startMin: 9 * 60, endMin: 10 * 60, endDate: f.startDate })
+  }
+  const showZone = !f.allDay && (zoneOpen || f.tz !== tz)
   const options = repeatOptions(Temporal.PlainDate.from(f.startDate), f.rrule)
   const color = f.color ?? calendars.find((c) => c.id === f.calendarId)?.color ?? 'blue'
   const multiDay = f.endDate !== f.startDate
@@ -162,13 +181,20 @@ export default function EventEditor({ occurrence: o, init, calendars, tz, hour12
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <Switch
               isSelected={f.allDay}
-              onChange={(allDay) => set(allDay ? { allDay, endDate: f.endMin === 0 && multiDay ? Temporal.PlainDate.from(f.endDate).subtract({ days: 1 }).toString() : f.endDate } : { allDay, startMin: 9 * 60, endMin: 10 * 60, endDate: f.startDate })}
+              onChange={setAllDay}
               className="switch group flex items-center gap-2 text-sm"
             >
               <span className="switch-track"><span className="switch-thumb" /></span> All day
             </Switch>
             {!f.allDay && lengthMin > 0 && <span className="tnum text-xs text-muted">{durationLabel(lengthMin)}</span>}
+            {!f.allDay && !showZone && <Button onPress={() => setZoneOpen(true)} className="ml-auto flex items-center gap-1 rounded text-xs text-muted outline-none hover:text-fg data-focus-visible:ring-2 data-focus-visible:ring-focus"><Globe className="size-3" />Time zone</Button>}
           </div>
+          {showZone && (
+            <div className="flex flex-col gap-1">
+              <ZonePicker label="Time zone" value={f.tz} at={startMs} onChange={(z) => (set({ tz: z }), setZoneOpen(false))} />
+              {f.tz !== tz && !invalid && <p className="tnum text-xs text-muted">{timeRange(startMs, endMs, tz, hour12)} in {zoneCity(tz)}{split(startMs, tz).date !== f.startDate && `, ${split(startMs, tz).date > f.startDate ? 'the day after' : 'the day before'}`}</p>}
+            </div>
+          )}
           {invalid && <p role="alert" className="text-xs font-medium text-danger">The event ends before it starts.</p>}
         </div>
       </div>
@@ -225,6 +251,8 @@ export default function EventEditor({ occurrence: o, init, calendars, tz, hour12
         <TextArea placeholder="Add notes" rows={f.notes ? 4 : 2} className="field min-w-0 flex-1 resize-y py-1.5" />
       </TextField>
 
+      <Reminders value={f.reminders} allDay={f.allDay} hour12={hour12} onChange={(reminders) => set({ reminders })} />
+
       <div className="flex items-center gap-3 pl-7">
         <RadioGroup aria-label="Show as" orientation="horizontal" value={f.busy ? 'busy' : 'free'} onChange={(v) => set({ busy: v === 'busy' })} className="flex rounded-md bg-sunken p-0.5">
           {['busy', 'free'].map((v) => (
@@ -237,8 +265,9 @@ export default function EventEditor({ occurrence: o, init, calendars, tz, hour12
         <RadioGroup aria-label="Save changes to" value={f.scope} onChange={(v) => set({ scope: v as Form['scope'] })} className="flex flex-col gap-1 rounded-md bg-sunken p-2 text-sm">
           <Label className="px-1 text-2xs font-medium uppercase tracking-wide text-muted">This event repeats. Save changes to</Label>
           <div className="flex rounded-md p-0.5">
-            <Radio value="this" className="segment flex-1 text-center">This event</Radio>
-            <Radio value="all" className="segment flex-1 text-center">All events</Radio>
+            <Radio value="this" className="segment flex-1 !px-1 text-center">This event</Radio>
+            <Radio value="following" className="segment flex-1 !px-1 text-center">This and later</Radio>
+            <Radio value="all" className="segment flex-1 !px-1 text-center">All events</Radio>
           </div>
         </RadioGroup>
       )}
@@ -255,14 +284,22 @@ export default function EventEditor({ occurrence: o, init, calendars, tz, hour12
   )
 }
 
+const startingReminders = (allDay: boolean) => {
+  const m = getSettings().defaultReminder
+  return allDay || m === null ? [] : [m]
+}
+
 function fromInit(init: DraftInit, calendarId: string, tz: string): Form {
   const s = split(init.start, tz)
   const e = split(init.end, tz)
   const allDayEnd = init.allDay ? Temporal.PlainDate.from(e.date).subtract({ days: 1 }).toString() : e.date
-  return { title: init.title ?? '', allDay: init.allDay, startDate: s.date, startMin: s.min, endDate: init.allDay ? (allDayEnd < s.date ? s.date : allDayEnd) : e.date, endMin: e.min, calendarId: init.calendarId ?? calendarId, location: '', url: '', notes: '', busy: true, scope: 'this' }
+  return { title: init.title ?? '', allDay: init.allDay, startDate: s.date, startMin: s.min, endDate: init.allDay ? (allDayEnd < s.date ? s.date : allDayEnd) : e.date, endMin: e.min, calendarId: init.calendarId ?? calendarId, location: '', url: '', notes: '', busy: true, rrule: init.rrule, tz, reminders: startingReminders(init.allDay), scope: 'this' }
 }
 
-function fromOccurrence(o: Occurrence, row: EventRow, tz: string): Form {
+function fromOccurrence(o: Occurrence, row: EventRow, viewTz: string): Form {
+  // Times are edited in the event's own zone. Google exports one-off events in UTC, which nobody thinks in,
+  // so those open in the viewer's zone instead.
+  const tz = row.allDay || !row.tz || (row.tz === 'UTC' && !row.rrule) ? viewTz : row.tz
   const s = split(o.start, tz)
   const e = split(o.end, tz)
   return {
@@ -279,11 +316,47 @@ function fromOccurrence(o: Occurrence, row: EventRow, tz: string): Form {
     busy: row.busy,
     color: row.color,
     rrule: row.rrule,
+    tz,
+    reminders: row.reminders ?? [],
     scope: 'this',
   }
 }
 
 /* -------------------------------------------------------------- fields */
+
+const TIMED = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080]
+const ALL_DAY = [-540, 900, 2340, 9540]
+
+function Reminders({ value, allDay, hour12, onChange }: { value: number[]; allDay: boolean; hour12: boolean; onChange: (v: number[]) => void }) {
+  const canAsk = typeof Notification !== 'undefined'
+  const [permission, setPermission] = useState(canAsk ? Notification.permission : 'denied')
+  const add = (m: number) => {
+    onChange([...value, m].sort((a, b) => a - b))
+    // Asked for here, when someone has just said they want a reminder, not on arrival.
+    if (canAsk && permission === 'default') void Notification.requestPermission().then(setPermission)
+  }
+  return (
+    <div className="flex items-start gap-3">
+      <Bell className="mt-2 shrink-0 text-muted" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-h-8 flex-wrap items-center gap-1.5">
+          {value.map((m) => (
+            <span key={m} className="tnum flex h-7 items-center gap-0.5 rounded-md bg-sunken pl-2 text-xs">
+              {reminderLabel(m, allDay, hour12)}
+              <Button aria-label={`Remove reminder, ${reminderLabel(m, allDay, hour12)}`} onPress={() => onChange(value.filter((x) => x !== m))} className="grid size-6 place-items-center rounded text-muted outline-none hover:text-fg data-focus-visible:ring-2 data-focus-visible:ring-focus"><Close className="size-3" /></Button>
+            </span>
+          ))}
+          <MenuButton label="Add a reminder" placement="bottom start" className="h-7 rounded-md px-1.5 text-xs text-muted outline-none hover:bg-hover hover:text-fg data-focus-visible:ring-2 data-focus-visible:ring-focus" menu={(close) => (
+            <Menus kind="list" label="Add a reminder" close={close} onAction={(id) => add(Number(id))} items={(allDay ? ALL_DAY : TIMED).filter((m) => !value.includes(m)).map((m) => ({ id: String(m), label: reminderLabel(m, allDay, hour12) }))} />
+          )}>
+            {value.length ? 'Add another' : 'Add a reminder'}
+          </MenuButton>
+        </div>
+        {value.length > 0 && <p className="text-2xs text-muted">{permission === 'granted' ? 'Rings while Daymark is open or installed and running.' : 'Shows inside Daymark while it’s open. Notifications are off.'}</p>}
+      </div>
+    </div>
+  )
+}
 
 function DateField({ label, value, firstDay, onChange }: { label: string; value: string; firstDay: number; onChange: (d: string) => void }) {
   return (

@@ -97,10 +97,10 @@ test('keeps events under the pinned header while scrolling', async ({ page }) =>
   await open(page)
   await page.getByTestId('grid').evaluate((el) => (el.scrollTop += 300))
   const covered = await page.evaluate(() => {
-    const header = document.querySelector('[data-testid=grid] > .sticky')!.getBoundingClientRect()
+    const header = document.querySelector('[data-testid=grid] > .wk-head')!.getBoundingClientRect()
     const x = header.left + header.width * 0.6
     const top = document.elementFromPoint(x, header.top + 4)
-    return !!top?.closest('.sticky')
+    return !!top?.closest('.wk-head')
   })
   expect(covered).toBe(true)
 })

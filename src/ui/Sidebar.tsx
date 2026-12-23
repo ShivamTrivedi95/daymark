@@ -2,10 +2,11 @@ import { useState } from 'react'
 import { Button, Checkbox } from 'react-aria-components'
 import { downloadBackup, exportCalendars } from '../data/backup'
 import { db } from '../data/db'
-import { addCalendar, deleteCalendars, updateCalendar } from '../data/mutations'
+import { addCalendar, deleteCalendars, keepCalendar, updateCalendar } from '../data/mutations'
 import type { CalendarRow } from '../engine/model'
 import type { PlainDate } from '../engine/time'
-import { Check, Lock, Logo, More, Plus } from './icons'
+import { toast } from '../state/toast'
+import { Check, Link, Lock, Logo, More, Plus } from './icons'
 import { MenuButton, Menus } from './MenuButton'
 import { MiniMonth } from './MiniMonth'
 
@@ -16,12 +17,14 @@ type Props = {
   firstDay: number
   onPick: (d: PlainDate) => void
   onImport: () => void
+  onFollow: () => void
+  onSettings: () => void
   narrow?: boolean
 }
 
 const menuButton = 'grid size-6 shrink-0 place-items-center rounded-md text-muted outline-none hover:bg-hover hover:text-fg data-focus-visible:ring-2 data-focus-visible:ring-focus data-pressed:bg-hover'
 
-export function Sidebar({ calendars, today, visible, firstDay, onPick, onImport, narrow }: Props) {
+export function Sidebar({ calendars, today, visible, firstDay, onPick, onImport, onFollow, onSettings, narrow }: Props) {
   const [renaming, setRenaming] = useState<string | null>(null)
   const sample = calendars.filter((c) => c.source?.kind === 'sample')
 
@@ -44,7 +47,7 @@ export function Sidebar({ calendars, today, visible, firstDay, onPick, onImport,
         <div className="mb-1 flex items-center justify-between pl-1.5">
           <h2 className="text-2xs font-medium uppercase tracking-wide text-muted">My calendars</h2>
           <MenuButton label="Add a calendar" className={menuButton} menu={(close) => (
-            <Menus kind="list" label="Add a calendar" close={close} onAction={(k) => (k === 'new' ? void newCalendar() : onImport())} items={[{ id: 'new', label: 'New calendar' }, { id: 'import', label: 'Import a file (.ics)…' }]} />
+            <Menus kind="list" label="Add a calendar" close={close} onAction={(k) => (k === 'new' ? void newCalendar() : k === 'follow' ? onFollow() : onImport())} items={[{ id: 'new', label: 'New calendar' }, { id: 'import', label: 'Import a file (.ics, .csv)…' }, { id: 'follow', label: 'Follow a calendar link…' }]} />
           )}>
             <Plus className="size-3.5" />
           </MenuButton>
@@ -95,6 +98,8 @@ export function Sidebar({ calendars, today, visible, firstDay, onPick, onImport,
                     <Check className={`size-3 transition-opacity ${c.visible ? 'opacity-100' : 'opacity-0'}`} strokeWidth={2.25} />
                   </span>
                   <span className={`truncate ${c.visible ? '' : 'text-muted'}`}>{c.name}</span>
+                  {c.link && <Link className={`-ml-1 size-3 shrink-0 ${c.link.error ? 'text-danger' : 'text-subtle'}`} />}
+                  {c.link && <span className="sr-only">{c.link.error ? ', followed, last check failed' : ', followed'}</span>}
                 </Checkbox>
                 <MenuButton
                   label={`${c.name} options`}
@@ -109,6 +114,9 @@ export function Sidebar({ calendars, today, visible, firstDay, onPick, onImport,
                         if (k === 'solo') void solo(c.id)
                         else if (k === 'rename') setRenaming(c.id)
                         else if (k === 'export') void exportCalendars([c.id])
+                        else if (k === 'refresh') void import('../data/follow').then((m) => m.refreshNow(c.id))
+                        else if (k === 'copy') void navigator.clipboard.writeText(c.link!.url).then(() => toast('Link copied'), () => toast('The browser didn’t allow copying'))
+                        else if (k === 'keep') void keepCalendar(c.id)
                         else if (k === 'delete') void deleteCalendars([c.id])
                       }}
                     />
@@ -145,17 +153,19 @@ export function Sidebar({ calendars, today, visible, firstDay, onPick, onImport,
         <p className="flex items-center gap-1.5 text-2xs text-muted">
           <Lock className="size-3" /> Everything stays in this browser
         </p>
-        <MenuButton label="Import, export and backups" placement="top end" className={menuButton} menu={(close) => (
+        <MenuButton label="Settings, import and export" placement="top end" className={menuButton} menu={(close) => (
           <Menus
             kind="list"
-            label="Import, export and backups"
+            label="Settings, import and export"
             close={close}
-            onAction={(k) => (k === 'export' ? void exportCalendars() : k === 'backup' ? void downloadBackup() : onImport())}
+            onAction={(k) => (k === 'export' ? void exportCalendars() : k === 'backup' ? void downloadBackup() : k === 'settings' ? onSettings() : k === 'follow' ? onFollow() : onImport())}
             items={[
-              { id: 'import', label: 'Import a calendar (.ics)…' },
+              { id: 'import', label: 'Import a calendar (.ics, .csv)…' },
+              { id: 'follow', label: 'Follow a calendar link…' },
               { id: 'export', label: 'Export all calendars (.ics)' },
               { id: 'backup', label: 'Download a backup (.json)', separatorBefore: true },
               { id: 'restore', label: 'Restore a backup…' },
+              { id: 'settings', label: 'Settings', hint: ',', separatorBefore: true },
             ]}
           />
         )}>

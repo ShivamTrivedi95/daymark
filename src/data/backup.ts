@@ -1,4 +1,5 @@
-import { exportIcs, type ParsedCalendar } from '../engine/ics'
+import type { CsvGuess, CsvMapping, DateOrder } from '../engine/csv'
+import type { ParsedCalendar } from '../engine/ics'
 import type { CalendarRow, EventRow } from '../engine/model'
 import { toast } from '../state/toast'
 import { db } from './db'
@@ -6,7 +7,7 @@ import { change } from './mutations'
 
 /* Getting calendars out (as .ics for any app, or a full backup) and parsing files coming in. */
 
-function download(name: string, text: string, type: string) {
+export function download(name: string, text: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type }))
   const a = Object.assign(document.createElement('a'), { href: url, download: name })
   document.body.append(a)
@@ -15,12 +16,13 @@ function download(name: string, text: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-const slug = (s: string) => s.trim().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'calendar'
+export const slug = (s: string) => s.trim().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'calendar'
 
 /** One calendar, or all of them, as a .ics file that opens in Google, Outlook, Apple and the rest. */
 export async function exportCalendars(ids?: string[]) {
   const calendars = (await db.calendars.orderBy('order').toArray()).filter((c) => !ids || ids.includes(c.id))
   const events = await db.events.where('calendarId').anyOf(calendars.map((c) => c.id)).toArray()
+  const { exportIcs } = await import('../engine/ics')
   const name = calendars.length === 1 ? slug(calendars[0].name) : 'daymark-calendars'
   download(`${name}.ics`, exportIcs(calendars, events), 'text/calendar')
   toast(`Exported ${events.length} event${events.length === 1 ? '' : 's'} from ${calendars.length === 1 ? calendars[0].name : `${calendars.length} calendars`}`)
@@ -48,16 +50,33 @@ export async function restoreBackup(text: string) {
   })
 }
 
-/** Parses a .ics file in a worker, so even a ten-year export never freezes the page. */
-export function parseInWorker(text: string, tz: string): Promise<ParsedCalendar> {
+export type ParseJob =
+  | { kind: 'ics'; text: string; tz: string }
+  | { kind: 'csv-read'; text: string; order: DateOrder }
+  | { kind: 'csv-map'; guess: CsvGuess; mapping: CsvMapping; tz: string }
+
+/** Parses a file in a worker, so even a ten-year export never freezes the page. */
+export function parseInWorker(job: Extract<ParseJob, { kind: 'csv-read' }>): Promise<CsvGuess>
+export function parseInWorker(job: Extract<ParseJob, { tz: string }>): Promise<ParsedCalendar>
+export function parseInWorker(job: ParseJob): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL('../workers/ics.worker.ts', import.meta.url), { type: 'module' })
-    w.onmessage = (e: MessageEvent<{ ok: boolean; parsed?: ParsedCalendar; error?: string }>) => {
+    w.onmessage = (e: MessageEvent<{ ok: boolean; result?: unknown; error?: string }>) => {
       w.terminate()
-      if (e.data.ok) resolve(e.data.parsed!)
+      if (e.data.ok) resolve(e.data.result)
       else reject(new Error(e.data.error))
     }
     w.onerror = (e) => (w.terminate(), reject(new Error(e.message || 'Could not read the file')))
-    w.postMessage({ text, tz })
+    w.postMessage(job)
   })
+}
+
+/** A file's text. Outlook still writes CSV in the old Windows encoding, where "é" isn't valid UTF-8. */
+export async function readText(file: Blob): Promise<string> {
+  const bytes = await file.arrayBuffer()
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes)
+  }
 }

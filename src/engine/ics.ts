@@ -18,6 +18,7 @@ type IProperty = InstanceType<typeof ICAL.Property>
 
 export type ImportedEvent = Omit<EventRow, 'id' | 'calendarId' | 'createdAt' | 'updatedAt'>
 export type ParsedCalendar = {
+  kind?: 'ics' | 'csv'
   name?: string
   app: string
   events: ImportedEvent[]
@@ -144,7 +145,7 @@ export function parseIcs(text: string, fallbackTz: string): ParsedCalendar {
       if (allDay && Temporal.PlainDate.compare(endStr, startStr) <= 0) endStr = Temporal.PlainDate.from(startStr).add({ days: 1 }).toString()
       if (!allDay && Temporal.PlainDateTime.compare(endStr, startStr) < 0) endStr = startStr
 
-      const uid = String(ve.getFirstPropertyValue('uid') ?? `daymark-${crypto.randomUUID()}`)
+      const uid = String(ve.getFirstPropertyValue('uid') ?? `daymark-${startStr}-${endStr}-${ve.getFirstPropertyValue('summary') ?? ''}`)
       const ridProp = ve.getFirstProperty('recurrence-id')
       const recurrenceId = ridProp ? (inEventZone(ridProp, ridProp.getFirstValue() as ITime, tz, allDay) ?? undefined) : undefined
       const dedupe = `${uid}|${recurrenceId ?? ''}`
@@ -177,7 +178,8 @@ export function parseIcs(text: string, fallbackTz: string): ParsedCalendar {
         .map((a) => a.getFirstPropertyValue('trigger'))
         .filter((t): t is InstanceType<typeof ICAL.Duration> => !!t && typeof t === 'object' && 'toSeconds' in t)
         .map((d) => Math.round(-d.toSeconds() / 60))
-        .filter((m) => m >= 0)
+        // Apps put all-day reminders at, say, 9 AM on the day, which is after the event's midnight start.
+        .filter((m) => m >= (allDay ? -1440 : 0))
       const attendees = ve
         .getAllProperties('attendee')
         .map((p) => (p.getParameter('cn') as string | undefined) ?? String(p.getFirstValue()).replace(/^mailto:/i, ''))
@@ -188,7 +190,8 @@ export function parseIcs(text: string, fallbackTz: string): ParsedCalendar {
         return v == null || v === '' ? undefined : String(v)
       }
       const description = text('description')
-      const url = text('url') ?? meetingLink(description) ?? meetingLink(text('location'))
+      // Files and feeds come from anyone, so only web addresses are kept: a link here is something people click.
+      const url = webLink(text('url')) ?? meetingLink(description) ?? meetingLink(text('location'))
 
       const row: ImportedEvent = {
         uid,
@@ -241,6 +244,8 @@ export function parseIcs(text: string, fallbackTz: string): ParsedCalendar {
     },
   }
 }
+
+const webLink = (v: string | undefined) => (v && /^https?:\/\/\S+$/i.test(v.trim()) ? v.trim() : undefined)
 
 /** Finds a video-call link in free text, so it can become a "Join" button. */
 export function meetingLink(text: string | undefined): string | undefined {
@@ -358,7 +363,7 @@ export function exportIcs(calendars: CalendarRow[], events: EventRow[], now = Da
     v.push(`STATUS:${e.status.toUpperCase()}`, `TRANSP:${e.busy ? 'OPAQUE' : 'TRANSPARENT'}`)
     // Names without an address stay local: an ATTENDEE must carry one.
     for (const a of e.attendees ?? []) if (a.includes('@')) v.push(`ATTENDEE:mailto:${a}`)
-    for (const m of e.reminders ?? []) v.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${escapeText(e.title)}`, `TRIGGER:-PT${m}M`, 'END:VALARM')
+    for (const m of e.reminders ?? []) v.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${escapeText(e.title)}`, `TRIGGER:${m < 0 ? '' : '-'}PT${Math.abs(m)}M`, 'END:VALARM')
     v.push('END:VEVENT')
     out.push(...v)
   }

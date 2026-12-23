@@ -1,92 +1,146 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
 import { layoutDay, layoutSpans, type Placed } from '../engine/layout'
-import type { CalendarRow, Occurrence } from '../engine/model'
+import type { CalendarRow, DraftInit, Occurrence } from '../engine/model'
 import { dateSpanOverlaps, dayBounds, isWeekend, segmentOnDay, wallMinutes, type DaySegment, type PlainDate } from '../engine/time'
 import type { EventColor } from '../theme/engine'
 import { Temporal } from '../lib/temporal'
-import { fullDate, hourLabel, time, timeRange, weekday, zoneLabel } from './format'
+import { fullDate, hourLabel, time, timeRange, weekday, zoneCity, zoneLabel } from './format'
 import { msToDate } from '../engine/time'
 import { useNow } from './hooks'
-import type { DraftInit } from './EventPanel'
-import { keyboardMove, useGridDrag } from './gridDrag'
-import { deleteOccurrence, moveOccurrence } from '../data/mutations'
-import { Repeat } from './icons'
+import { eraseWith, keyboardMove, useGridDrag } from './gridDrag'
+import { minMinutes, useHourScale, type Room } from './hourScale'
+import { Repeat } from './RepeatIcon'
 
 /*
   The time grid. One scroll container holds the day headers (sticky), the all-day strip (sticky) and
   the hours, so columns can never drift out of line with their headers, whatever the scrollbar does.
   Blocks are absolutely positioned in rem against --hour, so density and 4K scaling are one variable.
+
+  It knows nothing about where events are kept: it's given them, and says what someone did. That's what lets
+  the same file be Daymark's own week and the week view other projects install (packages/week).
 */
 
-type Props = {
+export type WeekGridProps = {
   days: PlainDate[]
   today: PlainDate
   tz: string
   hour12: boolean
   occurrences: Occurrence[]
-  calendars: CalendarRow[]
+  calendars: Pick<CalendarRow, 'id' | 'color'>[]
   workStart: number
   workEnd: number
+  /** Another zone's hours, shown beside this one's. */
+  secondZone: string | null
+  defaultLength: number
   /** Which way the last navigation went, for the slide. */
   direction: number
   compact: boolean
+  density: number
+  textSize: number
+  zoom: number
+  onZoom: (zoom: number) => void
+  /** A sideways swipe: 1 for later, -1 for earlier. */
+  onSwipe: (dir: number) => void
+  /** Dropped somewhere else, or an edge was pulled. Left out, nothing can be dragged. */
+  onMove?: (o: Occurrence, start: number, end: number, copy: boolean) => unknown
+  onDelete?: (o: Occurrence) => unknown
+  /** Events that can be opened but not changed. */
+  locked?: (o: Occurrence) => boolean
+  /** The height the hours can fill, when that isn't the window's, and the page's own text size. */
+  room?: Room
   onOpen: (o: Occurrence, el: HTMLElement) => void
   onEdit: (o: Occurrence, el: HTMLElement) => void
   /** A new event: drawn by dragging, or a click on empty time (`tap`). */
-  onCreate: (init: DraftInit, tap?: boolean, el?: HTMLElement) => void
+  onCreate?: (init: DraftInit, tap?: boolean) => void
   /** The new event being edited, drawn where it will land. */
   draft: DraftInit | null
-  draftRef: (el: HTMLElement | null) => void
+  draftRef?: (el: HTMLElement | null) => void
 }
 
-/** Shortest drawn block, in minutes of grid. Layout uses the same number so short events never hide others. */
-const MIN_MINUTES = 20
 const MAX_ALLDAY_ROWS = 3
+const ALL = () => true
 /**
  * Blocks mounted per commit. A normal week fits in one; a packed one (the 2,000-event stress week) is drawn
  * nearest-first in chunks, one per task, so the browser can paint and answer input between them.
  */
 const CHUNK = 120
 
-export function WeekGrid(p: Props) {
+export function WeekGrid(p: WeekGridProps) {
   const { days, tz } = p
   const scroller = useRef<HTMLDivElement>(null)
   const columns = useRef<HTMLDivElement>(null)
   const now = useNow()
+  const scale = useHourScale(p.density, p.zoom, p.textSize, p.room)
+  // Layout uses the drawn height too, so short events never hide others.
+  const least = minMinutes(scale)
+  // Picked up with a press and hold, and put down where it was: shows grips to change its times by touch.
+  const [held, setHeld] = useState<string | null>(null)
   const byKey = useMemo(() => new Map(p.occurrences.map((o) => [o.key, o])), [p.occurrences])
-  const { onCreate, onOpen: open, onEdit } = p
+  const { onCreate, onOpen: open, onEdit, onMove, onDelete, locked } = p
+  const fixed = (o: Occurrence) => !onMove || !!locked?.(o)
+  const remove = (o: Occurrence) => void (onDelete && !locked?.(o) && onDelete(o))
   const drag = useGridDrag({
     scroller,
     days,
     tz,
     byKey,
-    onMove: (o, start, end, copy) => void moveOccurrence(o, start, end, tz, { copy }),
-    onCreate: (start, end) => onCreate({ allDay: false, start, end }),
-    onTapEmpty: (start) => onCreate({ allDay: false, start, end: start + 3_600_000 }, true),
+    fixed,
+    onMove: (o, start, end, copy) => void onMove?.(o, start, end, copy),
+    held,
+    onHold: setHeld,
+    onCreate: onCreate && ((start, end) => onCreate({ allDay: false, start, end })),
+    onTapEmpty: onCreate && ((start) => onCreate({ allDay: false, start, end: start + p.defaultLength * 60_000 }, true)),
   })
   const { suppressClick } = drag
   const onOpen = useCallback((o: Occurrence, el: HTMLElement) => !suppressClick() && open(o, el), [open, suppressClick])
 
-  const onDoubleClick = (e: React.MouseEvent) => {
+  const onDoubleClick = (e: MouseEvent) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-key]')
     const o = el && byKey.get(el.dataset.key!)
     if (o && el) onEdit(o, el)
   }
 
   // Keyboard parity with the mouse: Alt+arrows move, Alt+Shift+arrows change the end, Delete deletes, E edits.
-  const onKeyDown = (e: React.KeyboardEvent) => {
+  const onKeyDown = (e: KeyboardEvent) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-key]')
     const o = el && byKey.get(el.dataset.key!)
     if (!o || !el) return
-    if (e.key === 'Delete' || e.key === 'Backspace') void deleteOccurrence(o, tz)
+    if (e.key === 'Delete' || e.key === 'Backspace') remove(o)
     else if (e.key === 'e' && !e.altKey && !e.metaKey && !e.ctrlKey) onEdit(o, el)
     else {
       const m = keyboardMove(e, o, tz)
-      if (!m) return
-      void moveOccurrence(o, m.start, m.end, tz).then(() => refocus(o.key))
+      if (!m || fixed(o)) return
+      void Promise.resolve(onMove!(o, m.start, m.end, false)).then(() => scroller.current && refocus(scroller.current, o.key))
     }
     e.preventDefault()
   }
+  // Zoom and swipe need nothing until a finger or wheel arrives, so they load after the first screen.
+  const gestures = useRef({ onSwipe: p.onSwipe, onZoom: p.onZoom, density: p.density })
+  useEffect(() => void (gestures.current = { onSwipe: p.onSwipe, onZoom: p.onZoom, density: p.density }))
+  useEffect(() => {
+    let detach: (() => void) | undefined
+    let live = true
+    void import('./gestures').then((m) => live && scroller.current && (detach = m.attachGestures(scroller.current, () => gestures.current)))
+    return () => ((live = false), detach?.())
+  }, [])
+
+  // A new hour height from the keyboard or settings keeps the middle of the screen where it was.
+  // Pinching does its own scrolling, around the fingers, and reports the height it left.
+  const hourPx = useRef(0)
+  useLayoutEffect(() => {
+    const el = scroller.current
+    const measure = () => el?.querySelector('[data-hour]')?.getBoundingClientRect().height ?? 0
+    const now = measure()
+    if (el && hourPx.current && Math.abs(now - hourPx.current) > 0.1) {
+      const middle = (el.clientHeight - el.querySelector<HTMLElement>('.wk-head')!.offsetHeight) / 2
+      el.scrollTop = (el.scrollTop + middle) * (now / hourPx.current) - middle
+    }
+    hourPx.current = now
+    const zoomed = () => (hourPx.current = measure())
+    el?.addEventListener('zoomed', zoomed)
+    return () => el?.removeEventListener('zoomed', zoomed)
+  }, [p.zoom, p.density, p.textSize, p.room?.px])
+
   const [focus, setFocus] = useState(p.workStart * 60 + 240)
   const colorOf = useMemo(() => new Map(p.calendars.map((c) => [c.id, c.color])), [p.calendars])
   const first = days[0]
@@ -148,15 +202,15 @@ export function WeekGrid(p: Props) {
         return s ? [{ o, s }] : []
       })
       const byKey = new Map(segs.map((x) => [x.o.key, x]))
-      return layoutDay(segs.map((x) => ({ key: x.o.key, top: x.s.top, bottom: x.s.bottom })), MIN_MINUTES).map((pl) => ({ pl, ...byKey.get(pl.key)!, rank: 0 }))
+      return layoutDay(segs.map((x) => ({ key: x.o.key, top: x.s.top, bottom: x.s.bottom })), least).map((pl) => ({ pl, ...byKey.get(pl.key)!, rank: 0 }))
     })
     const all = laid.flat()
     if (all.length > CHUNK) {
-      const dist = (x: (typeof all)[number]) => Math.max(0, x.pl.top - focus, focus - Math.max(x.pl.bottom, x.pl.top + MIN_MINUTES))
+      const dist = (x: (typeof all)[number]) => Math.max(0, x.pl.top - focus, focus - Math.max(x.pl.bottom, x.pl.top + least))
       all.sort((a, b) => dist(a) - dist(b)).forEach((x, i) => (x.rank = i))
     }
     return { laid, total: all.length }
-  }, [days, timed, tz, focus])
+  }, [days, timed, tz, focus, least])
 
   const viewKey = `${days[0]}|${days.length}`
   const [mount, setMount] = useState({ key: viewKey, limit: CHUNK })
@@ -168,48 +222,59 @@ export function WeekGrid(p: Props) {
     return () => clearTimeout(id)
   }, [limit, columnsLaid.total])
 
+  const draftColor = p.draft?.color ?? colorOf.get(p.draft?.calendarId ?? '') ?? 'blue'
   const visibleRows = Math.min(allDay.rows, MAX_ALLDAY_ROWS)
   const hiddenByDay = days.map((_, i) => allDay.placed.filter((s) => s.row >= MAX_ALLDAY_ROWS && s.from <= i && s.to > i).length)
   const stripRows = (allDay.rows > MAX_ALLDAY_ROWS ? MAX_ALLDAY_ROWS + 1 : visibleRows) + (p.draft?.allDay && allDay.rows < MAX_ALLDAY_ROWS ? 1 : 0)
-  const cols = `var(--gutter) repeat(${days.length}, minmax(0, 1fr))`
   const todayIndex = days.findIndex((d) => d.equals(p.today))
+  const second = p.compact || p.secondZone === tz ? null : p.secondZone
+  // Worked out for the first day shown, hour by hour, so half-hour zones and clock changes both come out right.
+  const secondHours = useMemo(() => {
+    if (!second) return null
+    const midnight = dayBounds(first, tz)[0]
+    return Array.from({ length: 24 }, (_, h) => time(midnight + h * 3_600_000, second, p.hour12))
+  }, [second, first, tz, p.hour12])
 
   return (
-    <div ref={scroller} className="scroll-quiet relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden" data-testid="grid">
+    <div
+      ref={scroller}
+      className="time-grid scroll-quiet"
+      data-testid="grid"
+      data-compact={p.compact || undefined}
+      data-second-zone={!!second || undefined}
+      style={{ '--days': days.length, '--zoom': p.zoom, '--least': least / 60, ...(p.room && { '--room': `${p.room.px}px` }) } as CSSProperties}
+    >
       {/* Day headers and the all-day strip stay pinned while the hours scroll under them. */}
-      <div className="sticky top-0 z-30 bg-bg">
-        <div className="grid" style={{ gridTemplateColumns: cols }}>
-          <div className="hidden items-end justify-end whitespace-nowrap pb-1.5 pr-2 text-2xs text-subtle tnum sm:flex" title={tz}>
-            {zoneLabel(tz)}
+      <div className="wk-head">
+        <div className="wk-cols">
+          <div className="wk-zone zone-label wk-2xs wk-num">
+            {second ? (
+              <>
+                <span className="wk-truncate" title={second}>{zoneCity(second)}</span>
+                <span className="wk-truncate" title={tz}>{zoneCity(tz)}</span>
+              </>
+            ) : <span title={tz}>{zoneLabel(tz)}</span>}
           </div>
-          {days.map((d, i) => {
-            const isToday = i === todayIndex
-            return (
-              <div key={d.toString()} data-slide className={`flex items-baseline gap-1.5 px-2 pb-1.5 pt-2.5 ${p.compact ? 'flex-col items-center gap-0.5' : ''}`} aria-label={fullDate(d)}>
-                <span className={`text-2xs font-medium uppercase tracking-wide ${isToday ? 'text-accent-text' : 'text-muted'}`}>{weekday(d, p.compact && days.length > 3 ? 'narrow' : 'short')}</span>
-                <span
-                  className={`tnum grid min-w-7 place-items-center rounded-full px-1 text-lg font-semibold leading-7 ${isToday ? 'bg-accent text-accent-fg' : isWeekend(d) ? 'text-muted' : 'text-fg'}`}
-                  aria-current={isToday ? 'date' : undefined}
-                >
-                  {d.day}
-                </span>
-              </div>
-            )
-          })}
+          {days.map((d, i) => (
+            <div key={d.toString()} data-slide className="wk-day" style={{ gridColumn: i + 2 }} data-today={i === todayIndex || undefined} data-weekend={isWeekend(d) || undefined} aria-label={fullDate(d)}>
+              <span className="wk-name wk-2xs">{weekday(d, p.compact && days.length > 3 ? 'narrow' : 'short')}</span>
+              <span className="wk-date wk-num" aria-current={i === todayIndex ? 'date' : undefined}>{d.day}</span>
+            </div>
+          ))}
         </div>
 
-        <div className="grid border-b border-line-strong" style={{ gridTemplateColumns: cols }}>
-          <div className="flex items-start justify-end pr-2 pt-1 text-2xs text-subtle">{stripRows ? 'All day' : ''}</div>
-          <div className="relative col-span-full col-start-2 grid" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`, minHeight: `calc(${stripRows} * (var(--allday-row) + 2px) + 6px)` }}>
+        <div className="wk-cols wk-allday">
+          <div className="wk-allday-label wk-2xs">{stripRows ? 'All day' : ''}</div>
+          <div className="wk-strip" style={{ '--rows': stripRows } as CSSProperties}>
             {days.map((d, i) => (
               <div
                 key={d.toString()}
-                className="border-l border-line"
-                style={{ gridColumn: i + 1, gridRow: '1 / -1' }}
-                onClick={() => onCreate({ allDay: true, start: dayBounds(d, tz)[0], end: dayBounds(d, tz)[1] }, true)}
+                className="wk-cell"
+                style={{ gridColumn: i + 1 }}
+                onClick={onCreate && (() => onCreate({ allDay: true, start: dayBounds(d, tz)[0], end: dayBounds(d, tz)[1] }, true))}
               />
             ))}
-            <div className="pointer-events-none absolute inset-x-0 top-[3px] grid gap-y-[2px]" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`, gridAutoRows: 'var(--allday-row)' }}>
+            <div className="wk-bars">
               {allDay.placed
                 .filter((s) => s.row < MAX_ALLDAY_ROWS)
                 .map((s) => (
@@ -221,19 +286,14 @@ export function WeekGrid(p: Props) {
                 const from = days.findIndex((d) => Temporal.PlainDate.compare(d, s) >= 0)
                 const to = days.findLastIndex((d) => Temporal.PlainDate.compare(d, e) <= 0)
                 if (from === -1 || to < from) return null
-                const c = p.draft.calendarId ? colorOf.get(p.draft.calendarId) : undefined
                 return (
-                  <div ref={p.draftRef} className={`ev-${c ?? 'blue'} mx-[3px] flex items-center rounded-[5px] px-2 text-2xs font-semibold outline-dashed outline-[1.5px] -outline-offset-[1.5px]`} style={{ gridColumn: `${from + 1} / ${to + 2}`, gridRow: Math.min(allDay.rows, MAX_ALLDAY_ROWS) + 1, background: `var(--ev-${c ?? 'blue'}-fill)`, color: `var(--ev-${c ?? 'blue'}-text)`, outlineColor: `var(--ev-${c ?? 'blue'}-stripe)` }}>
-                    <span className="truncate">{p.draft.title || 'New event'}</span>
+                  <div ref={p.draftRef} data-draft className={`wk-bar ev-${draftColor}`} style={{ gridColumn: `${from + 1} / ${to + 2}`, gridRow: Math.min(allDay.rows, MAX_ALLDAY_ROWS) + 1 }}>
+                    <span className="wk-truncate">{p.draft.title || 'New event'}</span>
                   </div>
                 )
               })()}
               {hiddenByDay.map((n, i) =>
-                n ? (
-                  <div key={i} className="px-1.5 text-2xs font-medium text-muted" style={{ gridColumn: i + 1, gridRow: MAX_ALLDAY_ROWS + 1 }}>
-                    {n} more
-                  </div>
-                ) : null,
+                n ? <div key={i} className="wk-more wk-2xs" style={{ gridColumn: i + 1, gridRow: MAX_ALLDAY_ROWS + 1 }}>{n} more</div> : null,
               )}
             </div>
           </div>
@@ -241,15 +301,16 @@ export function WeekGrid(p: Props) {
       </div>
 
       {/* Hours */}
-      <div className="relative grid select-none [-webkit-touch-callout:none]" style={{ gridTemplateColumns: cols }} onPointerDown={drag.onPointerDown} onKeyDown={onKeyDown} onDoubleClick={onDoubleClick}>
-        <div aria-hidden className="relative">
+      <div className="wk-cols wk-hours" onPointerDown={(e) => eraseWith(e, byKey, remove) || drag.onPointerDown(e)} onKeyDown={onKeyDown} onDoubleClick={onDoubleClick}>
+        <div aria-hidden>
           {Array.from({ length: 24 }, (_, h) => (
-            <div key={h} data-hour className="relative h-(--hour)">
-              {h > 0 && <span className="tnum absolute -top-2 right-1.5 whitespace-nowrap text-2xs text-subtle sm:right-2">{hourLabel(h, p.hour12)}</span>}
+            <div key={h} data-hour className="wk-hour">
+              {h > 0 && secondHours && <span className="wk-second wk-2xs wk-num" data-second-zone>{secondHours[h]}</span>}
+              {h > 0 && <span className="wk-2xs wk-num">{hourLabel(h, p.hour12)}</span>}
             </div>
           ))}
         </div>
-        <div ref={columns} className="contents">
+        <div ref={columns} className="wk-columns">
           {days.map((d, i) => (
             <DayColumn
               key={d.toString()}
@@ -258,7 +319,10 @@ export function WeekGrid(p: Props) {
               hour12={p.hour12}
               placed={columnsLaid.laid[i]}
               limit={limit}
+              scale={scale}
+              held={held && !drag.preview && columnsLaid.laid[i].some((x) => x.o.key === held) ? held : null}
               colorOf={colorOf}
+              locked={onMove ? locked : ALL}
               isToday={i === todayIndex}
               now={now}
               workStart={p.workStart}
@@ -268,9 +332,9 @@ export function WeekGrid(p: Props) {
           ))}
         </div>
         {/* What's being dragged, and a new event while it's being edited, above everything else. */}
-        <div className="pointer-events-none absolute inset-0 z-20 grid" style={{ gridTemplateColumns: cols }}>
+        <div className="wk-over wk-cols">
           {drag.preview && <Ghost start={drag.preview.start} end={drag.preview.end} days={days} tz={tz} hour12={p.hour12} title={drag.preview.o?.title ?? 'New event'} color={drag.preview.o ? (drag.preview.o.color ?? colorOf.get(drag.preview.o.calendarId) ?? 'blue') : (colorOf.values().next().value ?? 'blue')} />}
-          {p.draft && !p.draft.allDay && !drag.preview && <Ghost draft start={p.draft.start} end={p.draft.end} days={days} tz={tz} hour12={p.hour12} title={p.draft.title || 'New event'} color={(p.draft.calendarId && colorOf.get(p.draft.calendarId)) || 'blue'} anchorRef={p.draftRef} />}
+          {p.draft && !p.draft.allDay && !drag.preview && <Ghost draft start={p.draft.start} end={p.draft.end} days={days} tz={tz} hour12={p.hour12} title={p.draft.title || 'New event'} color={draftColor} anchorRef={p.draftRef} />}
         </div>
       </div>
     </div>
@@ -283,7 +347,10 @@ type DayProps = {
   hour12: boolean
   placed: { pl: Placed; o: Occurrence; s: DaySegment; rank: number }[]
   limit: number
+  scale: number
+  held: string | null
   colorOf: Map<string, EventColor>
+  locked?: (o: Occurrence) => boolean
   isToday: boolean
   now: number
   workStart: number
@@ -291,28 +358,32 @@ type DayProps = {
   onOpen: (o: Occurrence, el: HTMLElement) => void
 }
 
-const DayColumn = memo(function DayColumn({ date, tz, hour12, placed, limit, colorOf, isToday, now, workStart, workEnd, onOpen }: DayProps) {
+const DayColumn = memo(function DayColumn({ date, tz, hour12, placed, limit, scale, held, colorOf, locked, isToday, now, workStart, workEnd, onOpen }: DayProps) {
+  const grip = held ? placed.find((x) => x.o.key === held) : null
   const offHours = isWeekend(date) ? [[0, 24]] : [[0, workStart], [workEnd, 24]]
   const nowTop = isToday ? wallMinutes(now, tz) : null
 
   return (
-    <div data-slide data-day-col className="relative isolate border-l border-line" role="group" aria-label={fullDate(date)}>
+    <div data-slide data-day-col className="wk-column" role="group" aria-label={fullDate(date)}>
       {offHours.map(([a, b]) => (
-        <div key={a} aria-hidden className="absolute inset-x-0 bg-sunken" style={{ top: `calc(var(--hour) * ${a})`, height: `calc(var(--hour) * ${b - a})` }} />
+        <div key={a} aria-hidden className="wk-off" style={{ top: `calc(var(--hour) * ${a})`, height: `calc(var(--hour) * ${b - a})` }} />
       ))}
       {Array.from({ length: 24 }, (_, h) => (
-        <div key={h} aria-hidden className="relative h-(--hour) border-t border-line first:border-t-0" />
+        <div key={h} aria-hidden className="wk-line" />
       ))}
-      <div className="absolute inset-0 mr-1.5">
+      <div className="wk-events">
         {placed.map(({ pl, o, s, rank }) => rank < limit && (
-          <EventBlock key={o.key} o={o} color={o.color ?? colorOf.get(o.calendarId) ?? 'blue'} top={pl.top} bottom={s.bottom} level={pl.level} index={pl.index} count={pl.count} z={pl.z} clear={pl.clear} tz={tz} hour12={hour12} cutTop={s.startsBefore} cutBottom={s.endsAfter} onOpen={onOpen} />
+          <EventBlock key={o.key} o={o} color={o.color ?? colorOf.get(o.calendarId) ?? 'blue'} top={pl.top} bottom={s.bottom} level={pl.level} index={pl.index} count={pl.count} z={pl.z} clear={pl.clear} tz={tz} hour12={hour12} cutTop={s.startsBefore} cutBottom={s.endsAfter} scale={scale} locked={!!locked?.(o)} onOpen={onOpen} />
         ))}
+        {grip && (
+          <div aria-hidden className="ev-handles" style={{ '--top': grip.pl.top / 60, '--len': Math.max(grip.s.bottom - grip.pl.top, minMinutes(scale)) / 60, '--level': grip.pl.level, '--at': grip.pl.index / grip.pl.count, '--count': grip.pl.count, zIndex: 999 } as CSSProperties}>
+            {!grip.s.startsBefore && <span data-handle="top" data-of={grip.o.key} />}
+            {!grip.s.endsAfter && <span data-handle="bottom" data-of={grip.o.key} />}
+          </div>
+        )}
       </div>
       {nowTop !== null && (
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 z-10" style={{ top: `calc(var(--hour) * ${nowTop / 60})` }}>
-          <div className="absolute -left-[5px] -top-[4.5px] size-[9px] rounded-full bg-now" />
-          <div className="h-[2px] -translate-y-1/2 bg-now" />
-        </div>
+        <div aria-hidden className="wk-now" style={{ top: `calc(var(--hour) * ${nowTop / 60})` }} />
       )}
     </div>
   )
@@ -332,18 +403,21 @@ type BlockProps = {
   hour12: boolean
   cutTop: boolean
   cutBottom: boolean
+  scale: number
+  locked: boolean
   onOpen: (o: Occurrence, el: HTMLElement) => void
 }
 
-const EventBlock = memo(function EventBlock({ o, color, top, bottom, level, index, count, z, clear, tz, hour12, cutTop, cutBottom, onOpen }: BlockProps) {
-  const minutes = Math.max(bottom - top, MIN_MINUTES)
+const EventBlock = memo(function EventBlock({ o, color, top, bottom, level, index, count, z, clear, tz, hour12, cutTop, cutBottom, scale, locked, onOpen }: BlockProps) {
+  const minutes = Math.max(bottom - top, minMinutes(scale))
   // A block that another event will cover after 30 minutes only has 30 minutes of room for its title.
-  const room = Math.min(minutes, clear)
+  // Counted in minutes at the normal hour height, so a taller or shorter hour fits more or fewer lines.
+  const room = Math.min(minutes, clear) * scale
   const short = room < 40
   const free = !o.busy
   const tentative = o.status === 'tentative'
   const range = timeRange(o.start, o.end, tz, hour12)
-  const showsLocation = !short && minutes >= 60 && !!o.location
+  const showsLocation = !short && room >= 90 && !!o.location
   // Named by its visible text (so voice control can say what it sees), plus hidden words for what is only shown by colour or pattern.
   const extra = `${o.location && !showsLocation ? `, ${o.location}` : ''}${tentative ? ', tentative' : ''}${free ? ', free' : ''}`
 
@@ -353,40 +427,39 @@ const EventBlock = memo(function EventBlock({ o, color, top, bottom, level, inde
       aria-haspopup="dialog"
       data-key={o.key}
       onClick={(e) => onOpen(o, e.currentTarget)}
-      // Colour, free and tentative styling live in shared CSS (.ev in index.css); each block only carries where it sits.
-      className={`ev ev-${color} group`}
+      // Colour, free and tentative styling live in shared CSS (.ev in week.css); each block only carries where it sits.
+      className={`ev ev-${color}`}
+      data-locked={locked || undefined}
       data-free={free || undefined}
       data-tentative={tentative || undefined}
       data-cut-top={cutTop || undefined}
       data-cut-bottom={cutBottom || undefined}
-      style={{ '--top': top / 60, '--len': minutes / 60, '--level': level, '--at': index / count, '--count': count, zIndex: z + 1 } as React.CSSProperties}
+      style={{ '--top': top / 60, '--len': minutes / 60, '--level': level, '--at': index / count, '--count': count, zIndex: z + 1 } as CSSProperties}
     >
-      <span className={`min-w-0 flex-1 px-1.5 ${short ? 'flex h-[calc(var(--hour)*20/60)] flex-wrap content-start items-baseline gap-x-1.5 overflow-hidden py-0 leading-[calc(var(--hour)*20/60)]' : 'py-1'}`}>
-        <span className={`block font-semibold ${short ? 'max-w-full truncate text-2xs' : `${room < 70 ? 'line-clamp-1' : room < 100 ? 'line-clamp-2' : 'line-clamp-3'} text-xs leading-[1.2]`}`}>
+      <span className="wk-text" data-short={short || undefined} style={short ? undefined : { paddingBlock: room < 50 ? '0.125rem' : '0.25rem' }}>
+        <span className={short ? 'wk-title wk-truncate' : 'wk-title'} style={short ? undefined : ({ '--lines': room < 70 ? 1 : room < 110 ? 2 : 3 } as CSSProperties)}>
           {o.title}
         </span>
         {short ? (
           <>
-            <span className="sr-only">, {range}</span>
-            <span aria-hidden className="tnum shrink-0 text-2xs opacity-85">{time(o.start, tz, hour12)}</span>
+            <span className="wk-sr">, {range}</span>
+            <span aria-hidden className="wk-meta wk-num">{time(o.start, tz, hour12)}</span>
           </>
         ) : (
-          <span className="tnum mt-0.5 flex items-center gap-1 truncate text-2xs opacity-85">
-            <span className="sr-only">, </span>
+          <span className="wk-meta wk-when wk-num wk-truncate">
+            <span className="wk-sr">, </span>
             {range}
-            {o.recurring && <Repeat className="size-2.5 shrink-0" />}
+            {o.recurring && <Repeat />}
           </span>
         )}
-        {showsLocation && <span className="mt-0.5 block truncate text-2xs opacity-85"><span className="sr-only">, </span>{o.location}</span>}
-        {extra && <span className="sr-only">{extra}</span>}
+        {showsLocation && <span className="wk-meta wk-where wk-truncate"><span className="wk-sr">, </span>{o.location}</span>}
+        {extra && <span className="wk-sr">{extra}</span>}
       </span>
     </button>
   )
 })
 
-function AllDayBar({ o, color, style, clippedStart, clippedEnd, onOpen }: { onOpen: (o: Occurrence, el: HTMLElement) => void; o: Occurrence; color: EventColor; style: React.CSSProperties; clippedStart: boolean; clippedEnd: boolean }) {
-  const v = (k: string) => `var(--ev-${color}-${k})`
-  const free = !o.busy
+function AllDayBar({ o, color, style, clippedStart, clippedEnd, onOpen }: { onOpen: (o: Occurrence, el: HTMLElement) => void; o: Occurrence; color: EventColor; style: CSSProperties; clippedStart: boolean; clippedEnd: boolean }) {
   return (
     <button
       type="button"
@@ -394,18 +467,14 @@ function AllDayBar({ o, color, style, clippedStart, clippedEnd, onOpen }: { onOp
       aria-haspopup="dialog"
       data-allday
       data-key={o.key}
+      data-free={!o.busy || undefined}
+      data-cut-start={clippedStart || undefined}
+      data-cut-end={clippedEnd || undefined}
       onClick={(e) => onOpen(o, e.currentTarget)}
-      className="pointer-events-auto mx-[3px] flex min-w-0 items-center gap-1.5 px-2 text-left text-2xs font-semibold"
-      style={{
-        ...style,
-        color: v('text'),
-        background: free ? `color-mix(in oklch, ${v('fill')} 55%, var(--bg))` : v('fill'),
-        boxShadow: free ? `inset 0 0 0 1px color-mix(in oklch, ${v('stripe')} 45%, transparent)` : undefined,
-        borderRadius: `${clippedStart ? 0 : 5}px ${clippedEnd ? 0 : 5}px ${clippedEnd ? 0 : 5}px ${clippedStart ? 0 : 5}px`,
-      }}
+      className={`wk-bar ev-${color}`}
+      style={style}
     >
-      {!clippedStart && <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ background: v('stripe') }} />}
-      <span className="truncate">{o.title}</span>
+      <span className="wk-truncate">{o.title}</span>
     </button>
   )
 }
@@ -419,19 +488,19 @@ function Ghost({ start, end, days, tz, hour12, title, color, draft, anchorRef }:
     const isFirst = first
     first = false
     return (
-      <div key={d.toString()} className="relative" style={{ gridColumn: i + 2, gridRow: 1 }}>
-        <div className="absolute inset-0 mr-1.5">
+      <div key={d.toString()} style={{ gridColumn: i + 2 }}>
+        <div className="wk-events">
           <div
             ref={isFirst ? anchorRef : undefined}
             className={`ev ev-${color} ${draft ? 'ev-draft' : 'ev-ghost'}`}
             data-cut-top={s.startsBefore || undefined}
             data-cut-bottom={s.endsAfter || undefined}
-            style={{ '--top': s.top / 60, '--len': Math.max(s.bottom - s.top, 15) / 60, '--level': 0, '--at': 0, '--count': 1 } as React.CSSProperties}
+            style={{ '--top': s.top / 60, '--len': Math.max(s.bottom - s.top, 15) / 60, '--level': 0, '--at': 0, '--count': 1 } as CSSProperties}
           >
             {isFirst && (
-              <span className="min-w-0 flex-1 px-1.5 py-1">
-                <span className="block truncate text-xs font-semibold leading-[1.2]">{title}</span>
-                <span className="tnum mt-0.5 block truncate text-2xs opacity-85">{timeRange(start, end, tz, hour12)}</span>
+              <span className="wk-text" style={{ paddingBlock: '0.25rem' }}>
+                <span className="wk-title wk-truncate">{title}</span>
+                <span className="wk-meta wk-where wk-num wk-truncate">{timeRange(start, end, tz, hour12)}</span>
               </span>
             )}
           </div>
@@ -442,8 +511,8 @@ function Ghost({ start, end, days, tz, hour12, title, color, draft, anchorRef }:
 }
 
 /** Puts focus back on an event after a keyboard move redraws it, possibly in another column. */
-function refocus(key: string, tries = 12) {
-  const el = document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
+function refocus(grid: HTMLElement, key: string, tries = 12) {
+  const el = grid.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
   if (el && document.activeElement !== el) el.focus()
-  else if (!el && tries > 0) requestAnimationFrame(() => refocus(key, tries - 1))
+  else if (!el && tries > 0) requestAnimationFrame(() => refocus(grid, key, tries - 1))
 }

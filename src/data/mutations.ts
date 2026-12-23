@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from 'react'
 import type { ParsedCalendar } from '../engine/ics'
-import type { CalendarRow, EventRow, Occurrence } from '../engine/model'
+import { isOwn, type CalendarRow, type EventRow, type Occurrence } from '../engine/model'
 import { seriesRange } from '../engine/recurrence'
-import { msToWall } from '../engine/time'
+import { shiftRule, splitSeries } from '../engine/series'
+import { msToWall, wallToMs } from '../engine/time'
 import { Temporal } from '../lib/temporal'
 import { EVENT_COLORS, type EventColor } from '../theme/engine'
 import { toast } from '../state/toast'
@@ -141,6 +142,14 @@ export function recurrenceIdOf(o: Occurrence, series: EventRow, viewTz: string) 
 
 const describe = (row: Pick<EventRow, 'title'>) => (row.title.trim() ? `“${row.title.trim()}”` : 'Event')
 
+/** Events in a followed calendar belong to whoever publishes it. Says so, and returns true, if this is one. */
+async function readOnly(calendarId: string) {
+  const c = await db.calendars.get(calendarId)
+  if (!c?.link) return false
+  toast(`“${c.name}” is followed by its link, so it can’t be changed here`)
+  return true
+}
+
 /**
  * Moves or resizes one appearance of an event to [start, end) (epoch ms).
  * A repeat of a series becomes an edited single repeat, the way Google, Outlook and Apple all store it.
@@ -152,8 +161,13 @@ export async function moveOccurrence(o: Occurrence, start: number, end: number, 
   if (opts.copy) {
     const rest: Partial<EventRow> = { ...row }
     for (const k of ['id', 'uid', 'rrule', 'exdates', 'rdates', 'recurrenceId'] as const) delete rest[k]
-    return change(`Duplicated ${describe(row)}`, { events: { put: [newEvent({ ...(rest as EventFields), ...span }, viewTz)] } })
+    // A copy from a followed calendar goes into one of your own.
+    const all = await db.calendars.orderBy('order').toArray()
+    const to = all.find((c) => c.id === row.calendarId && isOwn(c)) ?? all.find((c) => isOwn(c) && c.visible) ?? all.find(isOwn)
+    if (!to) return toast('Make a calendar of your own first, then copy this into it')
+    return change(to.id === row.calendarId ? `Duplicated ${describe(row)}` : `Copied ${describe(row)} to ${to.name}`, { events: { put: [newEvent({ ...(rest as EventFields), ...span, calendarId: to.id }, viewTz)] } })
   }
+  if (await readOnly(row.calendarId)) return
   if (o.recurring) {
     const now = Date.now()
     const override: EventRow = withRange(
@@ -166,13 +180,23 @@ export async function moveOccurrence(o: Occurrence, start: number, end: number, 
   return change(`${resized ? 'Resized' : 'Moved'} ${describe(row)}`, { events: { put: [withRange({ ...row, ...span }, viewTz)] } })
 }
 
-/** Deletes one appearance. For a repeat, `scope` decides between just this one and the whole series. */
-export async function deleteOccurrence(o: Occurrence, viewTz: string, scope: 'this' | 'all' = 'this') {
+/** Which repeats a change is for. */
+export type Scope = 'this' | 'following' | 'all'
+
+const seriesOf = (row: EventRow) => db.events.where('[calendarId+uid]').equals([row.calendarId, row.uid]).toArray()
+
+/** Deletes one appearance. For a repeat, `scope` decides between this one, this and every later one, and the whole series. */
+export async function deleteOccurrence(o: Occurrence, viewTz: string, scope: Scope = 'this') {
   const row = await db.events.get(o.eventId)
-  if (!row) return
+  if (!row || (await readOnly(row.calendarId))) return
+  if (scope === 'following' && o.recurring) {
+    const edits = (await seriesOf(row)).filter((e) => e.recurrenceId)
+    const split = splitSeries(row, edits, recurrenceIdOf(o, row, viewTz))
+    if (split) return change(`Deleted this and later repeats of ${describe(row)}`, { events: { put: [withRange(split.head, viewTz)], del: split.tailEdits.map((e) => e.id) } })
+    scope = 'all'
+  }
   if (scope === 'all' && (o.recurring || row.recurrenceId)) {
-    const series = await db.events.where('[calendarId+uid]').equals([row.calendarId, row.uid]).toArray()
-    return change(`Deleted all of ${describe(row)}`, { events: { del: series.map((e) => e.id) } })
+    return change(`Deleted all of ${describe(row)}`, { events: { del: (await seriesOf(row)).map((e) => e.id) } })
   }
   if (o.recurring) {
     const exdates = [...(row.exdates ?? []), recurrenceIdOf(o, row, viewTz)]
@@ -184,37 +208,69 @@ export async function deleteOccurrence(o: Occurrence, viewTz: string, scope: 'th
 }
 
 /**
- * Saves the editor's fields. For a repeat of a series, `scope` 'this' stores an edited single repeat;
- * 'all' updates the series, shifting its times (and its edited repeats) by however far this one moved.
+ * Applies the editor's fields to a whole series, given how one of its repeats was edited: its times shift by
+ * however far that repeat moved, on the wall clock, and its skipped and edited repeats shift with it.
  */
-export async function saveEvent(fields: EventFields, viewTz: string, target?: { occurrence: Occurrence; scope: 'this' | 'all' }) {
-  if (!target) return change(`Created ${describe(fields)}`, { events: { put: [newEvent(fields, viewTz)] } }, { quiet: true }).then(() => toast(`Created ${describe(fields)}`, { label: 'Undo', run: undo }))
+function editSeries(row: EventRow, edits: EventRow[], originalStart: string, fields: EventFields, tz: string | null, viewTz: string): Rows<EventRow> {
+  const sameKind = row.allDay === fields.allDay
+  const by = !sameKind
+    ? { days: 0, minutes: 0 }
+    : row.allDay
+      ? { days: Temporal.PlainDate.from(originalStart).until(fields.start, { largestUnit: 'days' }).days, minutes: 0 }
+      : { days: 0, minutes: Math.round(Temporal.PlainDateTime.from(originalStart).until(fields.start, { largestUnit: 'minutes' }).minutes) }
+  const shift = (v: string) =>
+    row.allDay ? Temporal.PlainDate.from(v).add({ days: by.days }).toString() : Temporal.PlainDateTime.from(v).add(by).toString({ smallestUnit: 'second' })
+  const start = sameKind ? shift(row.start) : fields.start
+  const end = fields.allDay
+    ? Temporal.PlainDate.from(start).add(Temporal.PlainDate.from(fields.start).until(fields.end, { largestUnit: 'days' })).toString()
+    : Temporal.PlainDateTime.from(start).add(Temporal.PlainDateTime.from(fields.start).until(fields.end, { largestUnit: 'minutes' })).toString({ smallestUnit: 'second' })
+  const rrule = fields.rrule && fields.rrule === row.rrule && sameKind ? shiftRule(fields.rrule, originalStart, fields.start) : fields.rrule
+  // Turning repeats off, or swapping between timed and all-day, leaves nothing for skipped and edited repeats to point at.
+  const keep = !!rrule && sameKind
+  const series = withRange({ ...row, ...fields, tz, start, end, rrule, exdates: keep ? row.exdates?.map(shift) : undefined, rdates: keep ? row.rdates?.map(shift) : undefined }, viewTz)
+  if (!keep) return { put: [series], del: edits.map((e) => e.id) }
+  const moved = edits.map((e) => {
+    const next = { ...e, calendarId: fields.calendarId, recurrenceId: shift(e.recurrenceId!), updatedAt: Date.now() }
+    if (e.allDay || !tz || (e.tz ?? viewTz) === tz) return next
+    // The series changed zone: its edited repeats are rewritten in the new one, at the same moment.
+    const rezone = (v: string) => msToWall(wallToMs(v, e.tz ?? viewTz), tz)
+    return { ...next, tz, start: rezone(e.start), end: rezone(e.end) }
+  })
+  return { put: [series, ...moved] }
+}
+
+/**
+ * Saves the editor's fields. For a repeat of a series, `scope` 'this' stores an edited single repeat,
+ * 'following' ends the series there and starts a new one, and 'all' updates the whole series.
+ */
+export async function saveEvent(fields: EventFields, viewTz: string, target?: { occurrence: Occurrence; scope: Scope }) {
+  if (await readOnly(fields.calendarId)) return
+  if (!target) {
+    if (await db.calendars.get(fields.calendarId)) return change(`Created ${describe(fields)}`, { events: { put: [newEvent(fields, viewTz)] } })
+    // No calendar of your own yet: the first event brings one with it, in the same step.
+    const order = Math.max(-1, ...(await db.calendars.toArray()).map((c) => c.order)) + 1
+    const own: CalendarRow = { id: crypto.randomUUID(), name: 'My calendar', color: 'blue', visible: true, order, createdAt: Date.now() }
+    return change(`Created ${describe(fields)}`, { calendars: { put: [own] }, events: { put: [newEvent({ ...fields, calendarId: own.id }, viewTz)] } })
+  }
   const { occurrence: o, scope } = target
   const row = await db.events.get(o.eventId)
-  if (!row) return
-  const tz = fields.allDay ? null : (row.tz ?? viewTz)
-  if (o.recurring && scope === 'this') {
-    const now = Date.now()
-    const override = withRange({ ...row, ...fields, tz, id: crypto.randomUUID(), rrule: undefined, exdates: undefined, rdates: undefined, recurrenceId: recurrenceIdOf(o, row, viewTz), createdAt: now }, viewTz)
+  if (!row || (await readOnly(row.calendarId))) return
+  const tz = fields.allDay ? null : (fields.tz ?? row.tz ?? viewTz)
+  if (!o.recurring) return change(`Saved ${describe(fields)}`, { events: { put: [withRange({ ...row, ...fields, tz }, viewTz)] } })
+  const at = recurrenceIdOf(o, row, viewTz)
+  if (scope === 'this') {
+    const override = withRange({ ...row, ...fields, tz, id: crypto.randomUUID(), rrule: undefined, exdates: undefined, rdates: undefined, recurrenceId: at, createdAt: Date.now() }, viewTz)
     return change(`Saved this repeat of ${describe(fields)}`, { events: { put: [override] } })
   }
-  if (o.recurring && scope === 'all') {
-    // Shift the series by how far this repeat moved, on the wall clock, so the rule keeps its shape.
-    const shift = (v: string, by: ReturnType<typeof delta>) => (row.allDay ? Temporal.PlainDate.from(v).add({ days: by.days }).toString() : Temporal.PlainDateTime.from(v).add(by).toString({ smallestUnit: 'second' }))
-    const delta = (a: string, b: string) => (row.allDay || fields.allDay ? { days: Temporal.PlainDate.from(a.slice(0, 10)).until(b.slice(0, 10)).days, minutes: 0 } : { days: 0, minutes: Math.round(Temporal.PlainDateTime.from(a).until(b, { largestUnit: 'minutes' }).minutes) })
-    const originalStart = recurrenceIdOf(o, row, viewTz)
-    const moved = row.allDay === fields.allDay ? delta(originalStart, fields.start) : { days: 0, minutes: 0 }
-    const length = fields.allDay
-      ? Temporal.PlainDate.from(fields.start).until(fields.end).days
-      : Temporal.PlainDateTime.from(fields.start).until(fields.end, { largestUnit: 'minutes' }).minutes
-    const start = row.allDay === fields.allDay ? shift(row.start, moved) : fields.start
-    const end = fields.allDay ? Temporal.PlainDate.from(start.slice(0, 10)).add({ days: length }).toString() : Temporal.PlainDateTime.from(start).add({ minutes: length }).toString({ smallestUnit: 'second' })
-    const series = withRange({ ...row, ...fields, tz, start, end, exdates: row.exdates?.map((x) => shift(x, moved)) }, viewTz)
-    const edits = (await db.events.where('[calendarId+uid]').equals([row.calendarId, row.uid]).toArray()).filter((e) => e.recurrenceId)
-    const shifted = edits.map((e) => ({ ...e, calendarId: fields.calendarId, recurrenceId: shift(e.recurrenceId!, moved), updatedAt: Date.now() }))
-    return change(`Saved all of ${describe(fields)}`, { events: { put: [series, ...shifted] } })
+  const edits = (await seriesOf(row)).filter((e) => e.recurrenceId)
+  const split = scope === 'following' ? splitSeries(row, edits, at) : null
+  if (split) {
+    // The form still holds the original rule; if it wasn't touched, the new half carries on with its own share of it.
+    const rrule = fields.rrule === row.rrule ? split.tail.rrule : fields.rrule
+    const tail = editSeries(split.tail, split.tailEdits, at, { ...fields, rrule }, tz, viewTz)
+    return change(`Saved this and later repeats of ${describe(fields)}`, { events: { put: [withRange(split.head, viewTz), ...tail.put!], del: tail.del } })
   }
-  return change(`Saved ${describe(fields)}`, { events: { put: [withRange({ ...row, ...fields, tz }, viewTz)] } })
+  return change(`Saved all of ${describe(fields)}`, { events: editSeries(row, edits, at, fields, tz, viewTz) })
 }
 
 export async function duplicateOccurrence(o: Occurrence, viewTz: string) {
@@ -243,7 +299,13 @@ export async function deleteCalendars(ids: string[], label?: string) {
   const cals = (await db.calendars.bulkGet(ids)).filter(Boolean) as CalendarRow[]
   if (!cals.length) return
   const events = await db.events.where('calendarId').anyOf(ids).primaryKeys()
-  return change(label ?? `Deleted ${cals.length === 1 ? cals[0].name : `${cals.length} calendars`}`, { calendars: { del: ids }, events: { del: events as string[] } })
+  return change(label ?? `${cals.every((c) => c.link) ? 'Stopped following' : 'Deleted'} ${cals.length === 1 ? cals[0].name : `${cals.length} calendars`}`, { calendars: { del: ids }, events: { del: events as string[] } })
+}
+
+/** Stops following a calendar but keeps its events, as an ordinary calendar you can change. */
+export async function keepCalendar(id: string) {
+  const c = await db.calendars.get(id)
+  if (c?.link) return change(`${c.name} is now your own copy`, { calendars: { put: [{ ...c, link: undefined }] } })
 }
 
 /* ---------------------------------------------------------------- import */
@@ -262,7 +324,7 @@ export async function planImport(database: DaymarkDB, parsed: ParsedCalendar, ta
   else {
     calendarId = crypto.randomUUID()
     const all = await database.calendars.toArray()
-    calendar = { id: calendarId, name: target.name, color: target.color, visible: true, order: Math.max(-1, ...all.map((c) => c.order)) + 1, source: { kind: 'ics', name: fileName, app: parsed.app, importedAt: now }, createdAt: now }
+    calendar = { id: calendarId, name: target.name, color: target.color, visible: true, order: Math.max(-1, ...all.map((c) => c.order)) + 1, source: { kind: parsed.kind ?? 'ics', name: fileName, app: parsed.app, importedAt: now }, createdAt: now }
   }
   const existing = new Set((await database.events.where('calendarId').equals(calendarId).toArray()).map((e) => `${e.uid}|${e.recurrenceId ?? ''}`))
   const fresh = parsed.events.filter((e) => !existing.has(`${e.uid}|${e.recurrenceId ?? ''}`))

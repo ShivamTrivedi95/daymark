@@ -54,7 +54,7 @@ const STEPS: Record<Mode, Steps> = {
   dark: { bg: 0.165, surface: 0.185, raised: 0.225, sunken: 0.148, hover: 0.25, line: 0.265, lineStrong: 0.33, fg: 0.955, muted: 0.74, subtle: 0.6 },
 }
 
-export type Theme = { vars: Record<string, string>; meta: { themeColor: string; report: ContrastReport[] } }
+export type Theme = { vars: Record<string, string>; meta: { themeColor: string; /** The accent as drawn, after the contrast guard. */ accent: string; report: ContrastReport[] } }
 export type ContrastReport = { pair: string; ratio: number; min: number }
 
 export function buildTheme(input: ThemeInput): Theme {
@@ -132,7 +132,7 @@ export function buildTheme(input: ThemeInput): Theme {
     report.push({ pair: `${name} on-solid on solid`, ratio: contrast(e.onSolid, e.solid), min: MIN.normal })
   }
 
-  return { vars, meta: { themeColor: hex(bg), report } }
+  return { vars, meta: { themeColor: hex(bg), accent: hex(accent), report } }
 }
 
 /**

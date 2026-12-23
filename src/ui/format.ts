@@ -45,9 +45,12 @@ export const monthYear = (d: PlainDate) => fmt({ month: 'long', year: 'numeric' 
 export const monthShort = (d: PlainDate) => fmt({ month: 'short' }, 'UTC').format(toDate(d))
 export const fullDate = (d: PlainDate) => fmt({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, 'UTC').format(toDate(d))
 
+/** "Tue, Mar 10", in the reader's own order. */
+export const shortDate = (d: PlainDate) => fmt({ weekday: 'short', day: 'numeric', month: 'short' }, 'UTC').format(toDate(d))
+
 /** "December 2026", or "Dec 2026 – Jan 2027" when the visible days cross a month. */
-export function rangeTitle(first: PlainDate, last: PlainDate, short = false): string {
-  if (first.month === last.month && first.year === last.year) return short ? `${monthShort(first)} ${first.year}` : monthYear(first)
+export function rangeTitle(first: PlainDate, last: PlainDate, short: boolean | 'month' = false): string {
+  if (first.month === last.month && first.year === last.year) return short === 'month' ? monthShort(first) : short ? `${monthShort(first)} ${first.year}` : monthYear(first)
   if (first.year === last.year) return `${monthShort(first)} – ${monthShort(last)} ${last.year}`
   return `${monthShort(first)} ${first.year} – ${monthShort(last)} ${last.year}`
 }
@@ -79,4 +82,29 @@ export function describeRule(rrule: string): string {
   if (p.COUNT) text += `, ${p.COUNT} times`
   else if (p.UNTIL) text += `, until ${fullDate(Temporal.PlainDate.from(`${p.UNTIL.slice(0, 4)}-${p.UNTIL.slice(4, 6)}-${p.UNTIL.slice(6, 8)}`))}`
   return text
+}
+
+/** Newer spellings of cities whose zone names the browser still lists under the old one. */
+const CITY: Record<string, string> = { Calcutta: 'Kolkata', Saigon: 'Ho Chi Minh City', Katmandu: 'Kathmandu', Rangoon: 'Yangon', Kiev: 'Kyiv', Godthab: 'Nuuk', Faeroe: 'Faroe', UTC: 'UTC' }
+/** "Kolkata" for Asia/Calcutta. */
+export function zoneCity(tz: string): string {
+  const last = tz.split('/').pop()!.replace(/_/g, ' ')
+  return CITY[last] ?? last
+}
+
+const relative = (min: number) => {
+  const say = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'} before`
+  if (min === 0) return 'At the start'
+  if (min % 10080 === 0) return say(min / 10080, 'week')
+  if (min % 1440 === 0) return say(min / 1440, 'day')
+  if (min % 60 === 0) return say(min / 60, 'hour')
+  return `${min} min before`
+}
+
+/** "10 min before", or for all-day events "The day before at 9 AM". */
+export function reminderLabel(min: number, allDay: boolean, hour12: boolean): string {
+  if (!allDay) return relative(min)
+  const back = Math.ceil(min / 1440)
+  const day = back <= 0 ? 'On the day' : back === 1 ? 'The day before' : back === 7 ? 'A week before' : `${back} days before`
+  return `${day} at ${time(Date.UTC(2000, 0, 1, 0, back * 1440 - min), 'UTC', hour12)}`
 }

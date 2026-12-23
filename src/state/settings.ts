@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import type { Preset } from '../theme/presets'
 
 /*
   Preferences live in localStorage, not IndexedDB, because they're needed synchronously before the
@@ -6,9 +7,18 @@ import { useSyncExternalStore } from 'react'
 */
 
 export type ViewDays = 1 | 3 | 7
-export type View = ViewDays | 'month'
+export type View = ViewDays | 'month' | 'agenda' | 'year'
 export type Settings = {
   preset: string
+  /** Themes made here or kept from a link. */
+  themes: Preset[]
+  density: 'compact' | 'comfortable' | 'roomy'
+  /** Everything's size, as a multiple of the browser's own. */
+  textSize: number
+  /** How tall an hour is, per view, as a multiple of the density's own height. */
+  zoom: Record<ViewDays, number>
+  /** The live frame-time meter. */
+  craft: boolean
   mode: 'system' | 'light' | 'dark'
   highContrast: boolean
   /** 1 = Monday … 7 = Sunday. Defaults to the locale's own first day. */
@@ -18,6 +28,17 @@ export type Settings = {
   showWeekends: boolean
   workStart: number
   workEnd: number
+  /** The zone everything is shown in. Null follows the device. */
+  timeZone: string | null
+  /** A second set of hours beside the grid. */
+  secondZone: string | null
+  /** Minutes, for events made with a click, C or quick add. */
+  defaultLength: number
+  defaultCalendar: string | null
+  /** Minutes before the start for new timed events, or null for none. */
+  defaultReminder: number | null
+  /** Your own proxy, for calendar links whose site doesn't let web pages read them. */
+  proxy: string | null
 }
 
 const KEY = 'daymark:settings'
@@ -35,12 +56,23 @@ function localeDefaults(): Pick<Settings, 'firstDay' | 'hour12'> {
 
 const defaults: Settings = {
   preset: 'graphite',
+  themes: [],
+  density: 'comfortable',
+  textSize: 1,
+  zoom: { 1: 1, 3: 1, 7: 1 },
+  craft: false,
   mode: 'system',
   highContrast: false,
   view: 7,
   showWeekends: true,
   workStart: 9,
   workEnd: 17,
+  timeZone: null,
+  secondZone: null,
+  defaultLength: 60,
+  defaultCalendar: null,
+  defaultReminder: null,
+  proxy: null,
   ...localeDefaults(),
 }
 

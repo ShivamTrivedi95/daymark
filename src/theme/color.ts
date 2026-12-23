@@ -39,8 +39,19 @@ export function toGamut(color: Oklch): Oklch {
   return { l, c: lo, h: color.h }
 }
 
+const encode = (v: number) => Math.round((v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055) * 255)
+const decode = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)
+/** The colour with the decimals css() keeps. */
+function written(color: Oklch): Oklch {
+  const g = toGamut(color)
+  return { l: Number(g.l.toFixed(4)), c: Number(g.c.toFixed(4)), h: Number(g.h.toFixed(1)) }
+}
+/** The 0–255 channels a screen is sent. */
+const bytes = (color: Oklch) => toLinearRgb(written(color)).map((v) => encode(clamp(v, 0, 1)))
+
+/** Measured on the colour as written and then shown in whole-number channels: rounding alone can turn 4.50 into 4.48. */
 export function luminance(color: Oklch): number {
-  const [r, g, b] = toLinearRgb(toGamut(color)).map((v) => clamp(v, 0, 1))
+  const [r, g, b] = bytes(color).map(decode)
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
@@ -54,34 +65,29 @@ export function contrast(a: Oklch, b: Oklch): number {
  * Hue and as much chroma as fits are kept, so a nudged colour still looks like the one picked.
  */
 export function ensureContrast(fg: Oklch, bg: Oklch, min: number): Oklch {
-  if (contrast(fg, bg) >= min) return toGamut(fg)
+  // A hair over, as browsers may round the last digit differently.
+  const enough = min + 0.02
+  if (contrast(fg, bg) >= enough) return toGamut(fg)
   const towardsDark = luminance(bg) > 0.18
   const target = towardsDark ? 0 : 1
   let lo = fg.l
   let hi = target
   for (let i = 0; i < 24; i++) {
     const mid = (lo + hi) / 2
-    if (contrast(toGamut({ ...fg, l: mid }), bg) >= min) hi = mid
+    if (contrast(toGamut({ ...fg, l: mid }), bg) >= enough) hi = mid
     else lo = mid
   }
   return toGamut({ ...fg, l: hi })
 }
 
 export function css({ l, c, h }: Oklch): string {
-  const g = toGamut({ l, c, h })
+  const g = written({ l, c, h })
   return `oklch(${(g.l * 100).toFixed(2)}% ${g.c.toFixed(4)} ${g.h.toFixed(1)})`
 }
 
 /** sRGB hex, for places that can't take oklch() yet (the theme-color meta tag, exported themes). */
 export function hex(color: Oklch): string {
-  const encode = (v: number) => {
-    const x = clamp(v, 0, 1)
-    const s = x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055
-    return Math.round(s * 255)
-      .toString(16)
-      .padStart(2, '0')
-  }
-  return '#' + toLinearRgb(toGamut(color)).map(encode).join('')
+  return '#' + bytes(color).map((v) => v.toString(16).padStart(2, '0')).join('')
 }
 
 /** Reads a #rrggbb colour into OKLCH, so people can type or paste the colour they know. */
@@ -89,10 +95,6 @@ export function fromHex(input: string): Oklch | null {
   const m = /^#?([0-9a-f]{6})$/i.exec(input.trim())
   if (!m) return null
   const n = parseInt(m[1], 16)
-  const decode = (v: number) => {
-    const x = v / 255
-    return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
-  }
   const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(decode)
   const l_ = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
   const m_ = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)

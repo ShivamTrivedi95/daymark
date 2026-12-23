@@ -25,7 +25,7 @@ describe('themes', () => {
       for (const highContrast of [false, true])
         it(`${p.name} ${mode}${highContrast ? ' high contrast' : ''} meets every contrast minimum`, () => {
           const t = buildTheme({ mode, accent: p.accent, neutral: p.neutral, highContrast })
-          for (const r of t.meta.report) expect(r.ratio, r.pair).toBeGreaterThanOrEqual(r.min - 0.01)
+          for (const r of t.meta.report) expect(r.ratio, r.pair).toBeGreaterThanOrEqual(r.min)
         })
 
   it('stays readable for any accent a person can pick', () => {
@@ -33,7 +33,18 @@ describe('themes', () => {
       for (const c of [0, 0.08, 0.2, 0.37])
         for (const mode of modes) {
           const t = buildTheme({ mode, accent: { h, c }, neutral: { h: (h * 3) % 360, c: 0.05 } })
-          for (const r of t.meta.report) expect(r.ratio, `${mode} ${h} ${c} ${r.pair}`).toBeGreaterThanOrEqual(r.min - 0.01)
+          for (const r of t.meta.report) expect(r.ratio, `${mode} ${h} ${c} ${r.pair}`).toBeGreaterThanOrEqual(r.min)
+        }
+  })
+
+  it('reads on the colours actually written to the page, rounded to what a screen shows', () => {
+    const parse = (v: string) => { const [l, c, h] = v.match(/[\d.]+/g)!.map(Number); return { l: l / 100, c, h } }
+    const pairs = [['accent-fg', 'accent'], ['accent-text', 'bg'], ['muted', 'hover'], ['subtle', 'sunken'], ['danger', 'raised']]
+    for (let h = 0; h < 360; h += 9)
+      for (const c of [0.04, 0.14, 0.25])
+        for (const mode of modes) {
+          const { vars } = buildTheme({ mode, accent: { h, c }, neutral: { h, c: 0.03 } })
+          for (const [a, b] of pairs) expect(contrast(parse(vars[a]), parse(vars[b])), `${mode} ${h} ${c} ${a} on ${b}`).toBeGreaterThanOrEqual(4.5)
         }
   })
 })

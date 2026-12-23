@@ -7,6 +7,7 @@ import { Temporal } from '../lib/temporal'
 import type { EventColor } from '../theme/engine'
 import type { DraftInit } from './EventPanel'
 import { fullDate, time, weekday } from './format'
+import { attachGestures } from './gestures'
 
 /*
   The month. Each week is one row: all-day and multi-day events run as bars across the days they cover,
@@ -25,6 +26,9 @@ type Props = {
   calendars: CalendarRow[]
   compact: boolean
   direction: number
+  density: number
+  textSize: number
+  onSwipe: (dir: number) => void
   onOpen: (o: Occurrence, el: HTMLElement) => void
   onCreate: (init: DraftInit, tap?: boolean, el?: HTMLElement) => void
   onPickDay: (d: PlainDate) => void
@@ -77,14 +81,14 @@ export function MonthGrid(p: Props) {
     if (!el) return
     const measure = () => {
       const rowH = el.clientHeight / weeks.length
-      const lineH = parseFloat(getComputedStyle(el).getPropertyValue('--month-line')) * parseFloat(getComputedStyle(document.documentElement).fontSize)
+      const lineH = 1.375 * p.density * parseFloat(getComputedStyle(document.documentElement).fontSize)
       setFit(Math.max(1, Math.floor((rowH - lineH * 1.35 - 4) / lineH)))
     }
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [weeks.length])
+  }, [weeks.length, p.density, p.textSize])
 
   // Slide in the direction of travel, like the week view.
   const key = p.month.toString()
@@ -96,17 +100,22 @@ export function MonthGrid(p: Props) {
     box.current.animate([{ transform: `translateY(${p.direction * 14}px)`, opacity: 0.4 }, { transform: 'none', opacity: 1 }], { duration: 240, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
   }, [key, p.direction])
 
+  const frame = useRef<HTMLDivElement>(null)
+  const onSwipe = useRef(p.onSwipe)
+  useEffect(() => void (onSwipe.current = p.onSwipe))
+  useEffect(() => attachGestures(frame.current!, () => ({ onSwipe: onSwipe.current })), [])
+
   const byKey = useMemo(() => new Map(p.occurrences.map((o) => [o.key, o])), [p.occurrences])
-  const drag = useMonthDrag(tz, p.onOpen, byKey)
+  const drag = useMonthDrag(tz, p.onOpen, byKey, p.calendars)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col select-none" data-testid="month">
+    <div ref={frame} className="swipes flex min-h-0 flex-1 flex-col overflow-hidden select-none" data-testid="month">
       <div className="grid shrink-0 grid-cols-7 border-b border-line" aria-hidden>
         {weeks[0].map((d) => (
           <div key={d.dayOfWeek} className="px-2 py-1.5 text-2xs font-medium uppercase tracking-wide text-muted">{weekday(d, p.compact ? 'narrow' : 'short')}</div>
         ))}
       </div>
-      <div ref={box} className="grid min-h-0 flex-1 [--month-line:1.375rem]" style={{ gridTemplateRows: `repeat(${weeks.length}, minmax(0, 1fr))` }} onPointerDown={drag.onPointerDown}>
+      <div ref={box} data-slide className="grid min-h-0 flex-1 [--month-line:calc(1.375rem*var(--density,1))]" style={{ gridTemplateRows: `repeat(${weeks.length}, minmax(0, 1fr))` }} onPointerDown={drag.onPointerDown}>
         {weeks.map((w, wi) => (
           <Week key={w[0].toString()} week={w} packed={packed[wi]} fit={fit} month={p.month} today={p.today} tz={tz} hour12={p.hour12} colorOf={colorOf} compact={p.compact} target={drag.target} onOpen={drag.open} onCreate={p.onCreate} onPickDay={p.onPickDay} />
         ))}
@@ -238,7 +247,7 @@ function MoreButton({ date, count, items, tz, hour12, colorOf, onOpen, line, com
 }
 
 /** Dragging an event to another day in the month. Mouse after 4 px, touch after a 400 ms press. */
-function useMonthDrag(tz: string, onOpen: (o: Occurrence, el: HTMLElement) => void, byKey: Map<string, Occurrence>) {
+function useMonthDrag(tz: string, onOpen: (o: Occurrence, el: HTMLElement) => void, byKey: Map<string, Occurrence>, calendars: CalendarRow[]) {
   const [target, setTarget] = useState<string | null>(null)
   const [ghost, setGhost] = useState<{ title: string; color: string; x: number; y: number } | null>(null)
   const suppress = useRef(false)
@@ -251,7 +260,7 @@ function useMonthDrag(tz: string, onOpen: (o: Occurrence, el: HTMLElement) => vo
     const cell = (e.target as HTMLElement).closest<HTMLElement>('[data-date]') ?? document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-date]')
     if (!item || !cell) return
     const o = byKeyRef.current.get(item.dataset.key!)
-    if (!o) return
+    if (!o || calendars.find((c) => c.id === o.calendarId)?.link) return
     const touch = e.pointerType === 'touch'
     const fromDate = cell.dataset.date!
     const color = getComputedStyle(item).backgroundColor

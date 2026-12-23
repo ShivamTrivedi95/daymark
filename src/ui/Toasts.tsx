@@ -4,7 +4,8 @@ import { dismiss, hold, useToast } from '../state/toast'
 export function Toasts({ raised }: { raised?: boolean }) {
   const t = useToast()
   return (
-    <div role="status" aria-live="polite" className={`pointer-events-none fixed inset-x-0 z-60 flex justify-center px-3 ${raised ? 'bottom-[calc(4rem+env(safe-area-inset-bottom))]' : 'bottom-5'}`}>
+    // Marked as the top layer, so Undo still works while a panel or dialog is open and doesn't close it.
+    <div data-react-aria-top-layer="true" role="status" aria-live="polite" className={`fold-safe pointer-events-none fixed inset-x-0 z-60 flex justify-center px-3 ${raised ? 'bottom-[calc(4rem+env(safe-area-inset-bottom))]' : 'bottom-5'}`}>
       {t && (
         <div
           key={t.id}

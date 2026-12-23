@@ -11,6 +11,7 @@ import { Temporal } from '../lib/temporal'
   - Touch starts after a 400 ms press, so a swipe still scrolls; once it starts, the page stops scrolling.
   - Times snap to 15 minutes on the wall clock. React only re-renders when the snapped time changes,
     so the copy under the pointer moves at the screen's own rate however packed the week is.
+  - By touch, letting go of a lifted event where it was shows grips on it (`held`), and those resize it.
   - Near the top or bottom edge the grid scrolls by itself, faster the closer you get.
 */
 
@@ -27,12 +28,28 @@ type Options = {
   tz: string
   byKey: Map<string, Occurrence>
   onMove: (o: Occurrence, start: number, end: number, copy: boolean) => void
-  onCreate: (start: number, end: number, anchor: { col: number }) => void
-  onTapEmpty: (start: number) => void
+  /** Can be opened but not dragged. */
+  fixed: (o: Occurrence) => boolean
+  onCreate?: (start: number, end: number) => void
+  onTapEmpty?: (start: number) => void
+  /** The event showing grips, and how to change which one. */
+  held: string | null
+  onHold: (key: string | null) => void
 }
 
 const at = (date: PlainDate, minutes: number, tz: string) =>
   wallToMs(date.toPlainDateTime({ hour: 0 }).add({ minutes: Math.round(minutes) }).toString({ smallestUnit: 'second' }), tz)
+
+/** When a pen last touched, so the hand resting beside it isn't taken for a finger. */
+let penAt = -Infinity
+
+/** The other end of a pen deletes the event it touches (undoable, like every delete). True if it did. */
+export function eraseWith(e: ReactPointerEvent, byKey: Map<string, Occurrence>, erase: (o: Occurrence) => void): boolean {
+  if (e.pointerType !== 'pen' || e.button !== 5) return false
+  const o = byKey.get((e.target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key ?? '')
+  if (o) erase(o)
+  return true
+}
 
 export function useGridDrag(opts: Options) {
   const [preview, setPreview] = useState<DragPreview | null>(null)
@@ -43,21 +60,29 @@ export function useGridDrag(opts: Options) {
   useEffect(() => () => cleanup.current?.(), [])
 
   const onPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
-    if (e.button !== 0 || e.ctrlKey || e.metaKey) return
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || !e.isPrimary) return
+    if (e.pointerType === 'pen') penAt = e.timeStamp
+    if (e.pointerType === 'touch' && e.timeStamp - penAt < 500) return
     const target = e.target as HTMLElement
     const colEl = target.closest<HTMLElement>('[data-day-col]')
     if (!colEl) return
-    const { days, tz, byKey } = optsRef.current
-    const block = target.closest<HTMLElement>('.ev[data-key]')
+    const { days, tz, byKey, held, onHold, fixed, onCreate } = optsRef.current
+    const grip = target.closest<HTMLElement>('[data-handle]')
+    const block = grip ? colEl.querySelector<HTMLElement>(`.ev[data-key="${CSS.escape(grip.dataset.of!)}"]`) : target.closest<HTMLElement>('.ev[data-key]')
     const o = block ? byKey.get(block.dataset.key!) : undefined
-    if (block && !o) return
+    // Touching anywhere else puts the grips away, and that's all a tap on empty time does then.
+    if (held && !grip) onHold(null)
+    const dismissing = !!held && !block
+    if (block ? !o || fixed(o) : !onCreate) return
     const touch = e.pointerType === 'touch'
 
     let mode: DragMode = 'create'
-    if (block) {
+    if (grip) mode = grip.dataset.handle === 'top' ? 'resize-top' : 'resize-bottom'
+    else if (block) {
       const r = block.getBoundingClientRect()
       // Edge zones shrink on short blocks, so a 15-minute event can still be grabbed in the middle (or clicked).
-      const zone = Math.min(6, r.height / 4)
+      // A pen is less exact than a mouse, so its zones are wider.
+      const zone = Math.min(e.pointerType === 'pen' ? 12 : 6, r.height / 4)
       mode = !touch && e.clientY - r.top <= zone && !block.dataset.cutTop ? 'resize-top' : !touch && r.bottom - e.clientY <= zone && !block.dataset.cutBottom ? 'resize-bottom' : 'move'
     }
 
@@ -73,6 +98,8 @@ export function useGridDrag(opts: Options) {
     const startPt = point(e.clientX, e.clientY)
     // Where in the event it was grabbed, so it doesn't jump to put its top under the pointer.
     const grabMin = o ? (at(days[startPt.col], startPt.min, tz) - o.start) / 60_000 : 0
+    // A grip is wide, so the edge starts out some way from the finger; keep that distance.
+    const gripMin = grip && o ? ((mode === 'resize-top' ? o.start : o.end) - at(days[startPt.col], startPt.min, tz)) / 60_000 : 0
     const snap = (m: number) => Math.round(m / SNAP) * SNAP
 
     let active = false
@@ -94,7 +121,7 @@ export function useGridDrag(opts: Options) {
         const start = at(day, snap(p.min - grabMin), tz)
         return { mode, o: ev, start, end: start + (ev.end - ev.start), copy: last.alt }
       }
-      const t = at(day, snap(p.min), tz)
+      const t = at(day, snap(p.min + gripMin), tz)
       if (mode === 'resize-bottom') return { mode, o: ev, start: ev.start, end: Math.max(ev.start + SNAP * 60_000, t), copy: false }
       return { mode, o: ev, start: Math.min(ev.end - SNAP * 60_000, t), end: ev.end, copy: false }
     }
@@ -112,7 +139,7 @@ export function useGridDrag(opts: Options) {
       const el = optsRef.current.scroller.current
       if (!el || !active) return
       const r = el.getBoundingClientRect()
-      const header = el.querySelector<HTMLElement>('.sticky')?.offsetHeight ?? 0
+      const header = el.querySelector<HTMLElement>('.wk-head')?.offsetHeight ?? 0
       const up = r.top + header + EDGE - last.y
       const down = last.y - (r.bottom - EDGE)
       const v = up > 0 ? -Math.min(up, EDGE) / 3 : down > 0 ? Math.min(down, EDGE) / 3 : 0
@@ -132,7 +159,6 @@ export function useGridDrag(opts: Options) {
     }
 
     let timer = 0
-    if (touch) timer = window.setTimeout(activate, LONG_PRESS)
 
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== e.pointerId) return
@@ -172,21 +198,25 @@ export function useGridDrag(opts: Options) {
         setTimeout(() => (suppress.current = false), 0)
         setPreview(null)
         if (commit && current) {
-          if (current.mode === 'create') o2.onCreate(current.start, current.end, { col: startPt.col })
+          if (current.mode === 'create') o2.onCreate?.(current.start, current.end)
           else if (current.start !== o!.start || current.end !== o!.end || current.copy) o2.onMove(o!, current.start, current.end, current.copy)
+          else if (touch) o2.onHold(o!.key)
         }
-      } else if (commit && !block && ev && ev.type === 'pointerup') {
+      } else if (commit && !block && !dismissing && ev && ev.type === 'pointerup') {
         // A click (or tap) on empty time starts a new event in that half-hour.
-        o2.onTapEmpty(at(days[startPt.col], Math.floor(startPt.min / 30) * 30, tz))
+        o2.onTapEmpty?.(at(days[startPt.col], Math.floor(startPt.min / 30) * 30, tz))
       }
     }
     const up = (ev: PointerEvent) => ev.pointerId === e.pointerId && end(true, ev)
     const cancel = (ev: PointerEvent) => ev.pointerId === e.pointerId && end(false)
+    // A second finger means a pinch, not a drag.
+    const second = (ev: PointerEvent) => ev.pointerId !== e.pointerId && ev.pointerType === 'touch' && end(false)
 
     const remove = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('pointerdown', second)
       window.removeEventListener('keydown', key)
       window.removeEventListener('keyup', key)
       window.removeEventListener('touchmove', stopScroll)
@@ -196,11 +226,14 @@ export function useGridDrag(opts: Options) {
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', cancel)
+    window.addEventListener('pointerdown', second)
     window.addEventListener('keydown', key)
     window.addEventListener('keyup', key)
     window.addEventListener('touchmove', stopScroll, { passive: false })
     window.addEventListener('contextmenu', stopMenu)
     cleanup.current = remove
+    if (grip) activate()
+    else if (touch) timer = window.setTimeout(activate, LONG_PRESS)
   }
 
   const suppressClick = useCallback(() => suppress.current, [])

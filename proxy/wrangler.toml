@@ -1,0 +1,11 @@
+name = "daymark-proxy"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# The addresses you open Daymark at, separated by commas.
+[vars]
+ALLOWED_ORIGINS = "https://shivamtrivedi95.github.io"
+
+# Nothing is logged.
+[observability]
+enabled = false

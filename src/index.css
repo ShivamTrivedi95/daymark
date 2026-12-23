@@ -1,5 +1,6 @@
 @import '@fontsource-variable/inter/index.css';
 @import 'tailwindcss';
+@import './ui/week.css' layer(components);
 
 /*
   Every colour comes from the theme engine (src/theme/engine.ts) as a CSS variable on <html>.
@@ -16,11 +17,9 @@
   --dur-panel: 220ms;
   --dur-glide: 320ms;
 
-  /* The time grid. One hour is at least 3rem at comfortable density. */
-  /* On tall screens hours grow so the whole day fills the window instead of ending in blank space. */
-  --hour: max(3rem, calc((100dvh - 9.5rem) / 24));
+  /* --density and --text are set on <html> with the theme. The height of an hour is in .time-grid. */
   --gutter: 2.75rem;
-  --allday-row: 1.375rem;
+  --allday-row: calc(1.375rem * var(--density, 1));
   --event-gap: 2px;
 
   --radius-sm: 4px;
@@ -85,14 +84,15 @@
 
 @layer base {
   /* On very large screens everything grows together, so a 4K monitor gets a bigger calendar, not a tinier one. */
+  html { font-size: calc(100% * var(--text, 1)); }
   @media (width >= 2400px) {
-    html { font-size: 112.5%; }
+    html { font-size: calc(112.5% * var(--text, 1)); }
   }
   @media (width >= 3000px) {
-    html { font-size: 131.25%; }
+    html { font-size: calc(131.25% * var(--text, 1)); }
   }
   @media (width >= 3600px) {
-    html { font-size: 150%; }
+    html { font-size: calc(150% * var(--text, 1)); }
   }
   html,
   body,
@@ -127,51 +127,6 @@
 }
 
 @layer components {
-  /*
-    Event blocks. One shared rule set instead of inline styles, so a week with 2,000 events
-    recalculates styles from a handful of classes. Position comes in as plain numbers.
-  */
-  .ev {
-    --indent: min(15%, 1.75rem);
-    position: absolute;
-    display: flex;
-    overflow: hidden;
-    text-align: left;
-    top: calc(var(--hour) * var(--top) + 1px);
-    height: calc(var(--hour) * var(--len) - var(--event-gap));
-    left: calc(var(--level) * var(--indent) + (100% - var(--level) * var(--indent)) * var(--at) + 1px);
-    width: calc((100% - var(--level) * var(--indent)) / var(--count) - 1px);
-    color: var(--ev-t);
-    background: var(--ev-f);
-    border-radius: 6px;
-    border-left: 3px solid var(--ev-s);
-    box-shadow: 0 0 0 1px var(--bg);
-    outline-offset: 1px;
-    transition: background-color var(--dur-quick);
-  }
-  .ev:hover { background: var(--ev-h); }
-  .ev[data-free] {
-    background: color-mix(in oklch, var(--ev-f) 45%, var(--bg));
-    box-shadow: 0 0 0 1px var(--bg), inset 0 0 0 1px color-mix(in oklch, var(--ev-s) 55%, transparent);
-  }
-  .ev[data-tentative] {
-    background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in oklch, var(--ev-s) 14%, transparent) 5px 10px);
-    box-shadow: 0 0 0 1px var(--bg), inset 0 0 0 1px color-mix(in oklch, var(--ev-s) 55%, transparent);
-  }
-  .ev[data-cut-top] { border-top-left-radius: 2px; border-top-right-radius: 2px; }
-  .ev[data-cut-bottom] { border-bottom-left-radius: 2px; border-bottom-right-radius: 2px; }
-  .ev-blue { --ev-f: var(--ev-blue-fill); --ev-h: var(--ev-blue-hover); --ev-t: var(--ev-blue-text); --ev-s: var(--ev-blue-stripe); }
-  .ev-indigo { --ev-f: var(--ev-indigo-fill); --ev-h: var(--ev-indigo-hover); --ev-t: var(--ev-indigo-text); --ev-s: var(--ev-indigo-stripe); }
-  .ev-violet { --ev-f: var(--ev-violet-fill); --ev-h: var(--ev-violet-hover); --ev-t: var(--ev-violet-text); --ev-s: var(--ev-violet-stripe); }
-  .ev-pink { --ev-f: var(--ev-pink-fill); --ev-h: var(--ev-pink-hover); --ev-t: var(--ev-pink-text); --ev-s: var(--ev-pink-stripe); }
-  .ev-red { --ev-f: var(--ev-red-fill); --ev-h: var(--ev-red-hover); --ev-t: var(--ev-red-text); --ev-s: var(--ev-red-stripe); }
-  .ev-orange { --ev-f: var(--ev-orange-fill); --ev-h: var(--ev-orange-hover); --ev-t: var(--ev-orange-text); --ev-s: var(--ev-orange-stripe); }
-  .ev-amber { --ev-f: var(--ev-amber-fill); --ev-h: var(--ev-amber-hover); --ev-t: var(--ev-amber-text); --ev-s: var(--ev-amber-stripe); }
-  .ev-lime { --ev-f: var(--ev-lime-fill); --ev-h: var(--ev-lime-hover); --ev-t: var(--ev-lime-text); --ev-s: var(--ev-lime-stripe); }
-  .ev-green { --ev-f: var(--ev-green-fill); --ev-h: var(--ev-green-hover); --ev-t: var(--ev-green-text); --ev-s: var(--ev-green-stripe); }
-  .ev-teal { --ev-f: var(--ev-teal-fill); --ev-h: var(--ev-teal-hover); --ev-t: var(--ev-teal-text); --ev-s: var(--ev-teal-stripe); }
-  .ev-cyan { --ev-f: var(--ev-cyan-fill); --ev-h: var(--ev-cyan-hover); --ev-t: var(--ev-cyan-text); --ev-s: var(--ev-cyan-stripe); }
-  .ev-graphite { --ev-f: var(--ev-graphite-fill); --ev-h: var(--ev-graphite-hover); --ev-t: var(--ev-graphite-text); --ev-s: var(--ev-graphite-stripe); }
 
 
   /* The calendars drawer on phones and tablets. React Aria waits for the exit animation before unmounting. */
@@ -232,6 +187,25 @@
     display: flex; align-items: center; gap: 0.5rem; min-height: 2rem; padding: 0.25rem 0.5rem;
     border-radius: 5px; font-size: var(--text-sm); outline: none; cursor: default;
   }
+  .range {
+    appearance: none; height: 1.25rem; background: none; outline: none; cursor: default;
+  }
+  .range::-webkit-slider-runnable-track { height: 0.5rem; border-radius: 99px; background: var(--track); box-shadow: inset 0 0 0 1px oklch(50% 0 0 / 0.2); }
+  .range::-moz-range-track { height: 0.5rem; border-radius: 99px; background: var(--track); box-shadow: inset 0 0 0 1px oklch(50% 0 0 / 0.2); }
+  .range::-webkit-slider-thumb { appearance: none; width: 1rem; height: 1rem; margin-top: -0.25rem; border-radius: 99px; background: white; box-shadow: 0 0 0 1px oklch(0% 0 0 / 0.25), 0 1px 3px oklch(0% 0 0 / 0.3); }
+  .range::-moz-range-thumb { width: 1rem; height: 1rem; border: 0; border-radius: 99px; background: white; box-shadow: 0 0 0 1px oklch(0% 0 0 / 0.25), 0 1px 3px oklch(0% 0 0 / 0.3); }
+  .range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--focus); }
+  .range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(--focus); }
+
+  /* Fingers need about 44 px; pointers don't, so controls only grow where the main pointer is a finger. */
+  @media (pointer: coarse) {
+    .menu-item { min-height: 2.75rem; }
+    .field, .btn { min-height: 2.5rem; }
+    .segment { padding-block: 0.5rem; }
+    .range { height: 2rem; }
+    button.size-8:not(.absolute) { position: relative; }
+    button.size-8::before { content: ''; position: absolute; inset: -6px 0; }
+  }
   .menu-item[data-focused], .menu-item[data-hovered] { background: var(--hover); }
   .menu-item[data-selected] { font-weight: 600; }
   .menu-item[data-disabled] { color: var(--subtle); }
@@ -278,24 +252,24 @@
   .toast { animation: toast-in var(--dur-panel) var(--ease-out); }
   @keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
 
-  /* A new event being drawn, and the copy of an event that follows the pointer while it's dragged. */
-  .ev[data-lifted] { opacity: 0.35; }
-  .ev-ghost {
-    pointer-events: none;
-    box-shadow: 0 0 0 1px var(--bg), 0 6px 18px -6px oklch(var(--shadow)), 0 2px 6px -2px oklch(var(--shadow));
-    transition: top 70ms var(--ease-out), height 70ms var(--ease-out), left 70ms var(--ease-out);
+  /*
+    Folding screens report where the hinge is. The calendar keeps the first half, event details and the
+    agenda get the second, and nothing is drawn across the fold: dialogs and messages stay on the first half.
+  */
+  .fold-pane { position: fixed; z-index: 20; overflow-y: auto; background: var(--surface); }
+  @media (horizontal-viewport-segments: 2) {
+    .fold-main { flex: none !important; width: env(viewport-segment-width 0 0); --gutter: 2.75rem; }
+    .fold-main .zone-label { visibility: hidden; }
+    .fold-pane { inset-block: 0; left: env(viewport-segment-left 1 0); width: env(viewport-segment-width 1 0); }
+    .drawer-overlay { padding-right: calc(100vw - env(viewport-segment-right 0 0) + 0.75rem) !important; }
+    .fold-safe { right: calc(100vw - env(viewport-segment-right 0 0) + 0.75rem) !important; }
   }
-  html[data-dragging] { user-select: none; }
-  html[data-dragging='move'] * { cursor: grabbing !important; }
-  html[data-dragging^='resize'] *, html[data-dragging='create'] * { cursor: ns-resize !important; }
-  .ev-draft { outline: 1.5px dashed var(--ev-s); outline-offset: -1.5px; }
-  @media (hover: hover) {
-    /* The edges you can grab to change the times, shown only where a pointer can find them. */
-    .ev:not([data-cut-bottom]):hover::after, .ev:not([data-cut-top]):hover::before {
-      content: ''; position: absolute; inset-inline: 0; height: min(6px, 25%); cursor: ns-resize; z-index: 1;
-    }
-    .ev:hover::after { bottom: 0; }
-    .ev:hover::before { top: 0; }
+  @media (vertical-viewport-segments: 2) {
+    .fold-main { height: env(viewport-segment-height 0 0); }
+    .fold-pane { inset-inline: 0; top: env(viewport-segment-top 0 1); height: env(viewport-segment-height 0 1); }
+    .drawer-overlay { padding-bottom: calc(100dvh - env(viewport-segment-bottom 0 0) + 0.75rem) !important; }
+    .drawer-overlay > * { max-height: calc(env(viewport-segment-height 0 0) - 1.5rem) !important; }
+    .fold-safe { bottom: calc(100dvh - env(viewport-segment-bottom 0 0) + 0.75rem) !important; }
   }
 
   .tnum {

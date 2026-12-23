@@ -23,6 +23,8 @@ export class DaymarkDB extends Dexie {
       events: 'id, calendarId, uid, rangeStart, rangeEnd, [calendarId+uid]',
       settings: 'key',
     })
+    // Phase 2: reminders are found through their own index instead of reading every event.
+    this.version(2).stores({ events: 'id, calendarId, uid, rangeStart, rangeEnd, [calendarId+uid], *reminders' })
   }
 }
 

@@ -1,0 +1,18 @@
+{
+  "name": "daymark-week",
+  "version": "0.1.0",
+  "description": "A week view for React: drag, resize, keyboard, touch and pen, overlapping events you can still read, and time zones that survive clock changes.",
+  "keywords": ["react", "calendar", "week-view", "scheduler", "component"],
+  "homepage": "https://shivamtrivedi95.github.io/daymark/docs/",
+  "repository": { "type": "git", "url": "git+https://github.com/ShivamTrivedi95/daymark.git", "directory": "packages/week" },
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": ["*.css"],
+  "exports": {
+    ".": { "types": "./dist/types/packages/week/src/index.d.ts", "default": "./dist/index.js" },
+    "./style.css": "./dist/style.css"
+  },
+  "files": ["dist", "README.md", "LICENSE"],
+  "peerDependencies": { "react": ">=19", "react-dom": ">=19" },
+  "dependencies": { "temporal-polyfill": "^1.0.9" }
+}

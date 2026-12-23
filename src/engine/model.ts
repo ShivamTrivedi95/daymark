@@ -17,9 +17,25 @@ export type CalendarRow = {
   visible: boolean
   order: number
   /** Where the calendar came from, so a later import of the same file can update it in place. */
-  source?: { kind: 'ics' | 'csv' | 'sample'; name: string; app?: string; importedAt: number }
+  source?: { kind: 'ics' | 'csv' | 'sample' | 'link'; name: string; app?: string; importedAt: number }
+  /** Set on a calendar followed by its link: read-only here, and kept matching what's published. */
+  link?: CalendarLink
   createdAt: number
 }
+
+export type LinkError = 'blocked' | 'proxy' | 'missing' | 'private' | 'server' | 'offline' | 'format' | 'big'
+export type CalendarLink = {
+  url: string
+  /** It could only be read through the proxy. */
+  proxied: boolean
+  checkedAt: number
+  /** When something in it last changed. */
+  updatedAt: number
+  error?: LinkError
+}
+
+/** Calendars whose events can be changed here. */
+export const isOwn = (c: CalendarRow) => !c.link
 
 export type EventStatus = 'confirmed' | 'tentative' | 'cancelled'
 
@@ -78,3 +94,6 @@ export type Occurrence = {
 
 /** No real series runs past this; keeps rangeEnd an indexable number. */
 export const FOREVER = 8.64e15
+
+/** An event being made: just drawn on the grid, or typed into quick add, and not saved yet. */
+export type DraftInit = { start: number; end: number; allDay: boolean; calendarId?: string; color?: EventColor; title?: string; rrule?: string }

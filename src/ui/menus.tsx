@@ -1,5 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import type { CalendarRow } from '../engine/model'
+import { linkMessage } from '../data/subscribe'
 import { EVENT_COLORS, type EventColor } from '../theme/engine'
 
 /*
@@ -10,6 +11,14 @@ import { EVENT_COLORS, type EventColor } from '../theme/engine'
 */
 
 export type MenuItemSpec = { id: string; label: string; hint?: string; danger?: boolean; separatorBefore?: boolean }
+
+/** How a followed calendar is doing, in a few words. */
+function linkStatus(c: CalendarRow) {
+  const { checkedAt, error } = c.link!
+  if (error) return linkMessage(error)
+  const min = Math.round((Date.now() - checkedAt) / 60_000)
+  return `Up to date, checked ${min < 1 ? 'just now' : min < 60 ? `${min} min ago` : min < 1440 ? `${Math.round(min / 60)} hr ago` : `${Math.round(min / 1440)} days ago`}`
+}
 
 export type MenusProps =
   | { kind: 'list'; label: string; items: MenuItemSpec[]; onAction: (id: string) => void; close: () => void }
@@ -68,6 +77,8 @@ export default function Menus(p: MenusProps) {
   const c = p.calendar
   return (
     <MenuList label={`${c.name} options`}>
+      {c.link && <p className="max-w-56 px-2 pb-1.5 pt-1 text-xs text-muted">{linkStatus(c)}</p>}
+      {c.link && <Item label="Check for changes" onPress={() => act('refresh')} />}
       <Item label="Show only this" hint="Alt click" onPress={() => act('solo')} />
       <Item label="Rename" onPress={() => act('rename')} />
       <Item label="Export as .ics" onPress={() => act('export')} />
@@ -89,7 +100,9 @@ export default function Menus(p: MenusProps) {
         ))}
       </div>
       <Rule />
-      <Item label="Delete calendar" danger onPress={() => act('delete')} />
+      {c.link && <Item label="Copy the link" onPress={() => act('copy')} />}
+      {c.link && <Item label="Keep as my own copy" onPress={() => act('keep')} />}
+      <Item label={c.link ? 'Stop following' : 'Delete calendar'} danger onPress={() => act('delete')} />
     </MenuList>
   )
 }

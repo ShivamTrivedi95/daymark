@@ -3,11 +3,13 @@ import { Button, Dialog, Heading, Input, ListBox, ListBoxItem, Modal, ModalOverl
 import { parseInWorker, restoreBackup } from '../data/backup'
 import { db } from '../data/db'
 import { change, planImport, undo } from '../data/mutations'
+import type { CsvField, CsvGuess, CsvMapping, DateOrder } from '../engine/csv'
 import type { ParsedCalendar } from '../engine/ics'
 import type { CalendarRow } from '../engine/model'
 import { toast } from '../state/toast'
 import { EVENT_COLORS, type EventColor } from '../theme/engine'
 import { ChevronRight } from './icons'
+import { Picker } from './Picker'
 
 /*
   Importing a file: read it in a worker, show what's in it before anything is saved, then add it to a new
@@ -25,10 +27,16 @@ type State =
   | { step: 'preview'; parsed: ParsedCalendar }
   | { step: 'backup' }
 
+/** The reader's own date order, for a spreadsheet that never settles whether 3/4 is March or April. */
+function localeOrder(): DateOrder {
+  const first = new Intl.DateTimeFormat().formatToParts(new Date()).find((p) => p.type !== 'literal')?.type
+  return first === 'month' ? 'mdy' : first === 'year' ? 'ymd' : 'dmy'
+}
+
 export default function ImportDialog({ source, calendars, tz, onClose }: Props) {
   return (
     <ModalOverlay isOpen={!!source} isDismissable onOpenChange={(v) => !v && onClose()} className="drawer-overlay fixed inset-0 z-50 grid place-items-center bg-black/30 p-3">
-      <Modal className="details shadow-pop w-full max-w-md rounded-(--radius-lg) bg-raised p-5 outline-none">
+      <Modal className="details shadow-pop max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-(--radius-lg) bg-raised p-5 outline-none scroll-quiet">
         <Dialog aria-label="Import a calendar" className="outline-none">
           {source && <Body key={source.name + source.text.length} source={source} calendars={calendars} tz={tz} onClose={onClose} />}
         </Dialog>
@@ -38,6 +46,8 @@ export default function ImportDialog({ source, calendars, tz, onClose }: Props) 
 }
 
 function Body({ source, calendars, tz, onClose }: { source: ImportSource; calendars: CalendarRow[]; tz: string; onClose: () => void }) {
+  const isCsv = /\.(csv|tsv)$/i.test(source.name)
+  const [csv, setCsv] = useState<{ guess: CsvGuess; mapping: CsvMapping } | null>(null)
   const isBackup = source.name.toLowerCase().endsWith('.json') || source.text.trimStart().startsWith('{')
   const [state, setState] = useState<State>(isBackup ? { step: 'backup' } : { step: 'reading' })
   const [target, setTarget] = useState<'new' | 'existing'>('new')
@@ -49,12 +59,26 @@ function Body({ source, calendars, tz, onClose }: { source: ImportSource; calend
   useEffect(() => {
     if (isBackup) return
     let live = true
-    parseInWorker(source.text, tz).then(
-      (parsed) => live && (setState({ step: 'preview', parsed }), setName(parsed.name || source.name.replace(/\.(ics|ical|ifb|icalendar)$/i, ''))),
+    const fail = (e: Error) => live && setState({ step: 'error', message: e.message })
+    if (isCsv) parseInWorker({ kind: 'csv-read', text: source.text, order: localeOrder() }).then((guess) => live && (setCsv({ guess, mapping: guess.mapping }), setName(source.name.replace(/\.\w+$/, ''))), fail)
+    else
+      parseInWorker({ kind: 'ics', text: source.text, tz }).then(
+        (parsed) => live && (setState({ step: 'preview', parsed }), setName(parsed.name || source.name.replace(/\.(ics|ical|ifb|icalendar)$/i, ''))),
+        fail,
+      )
+    return () => void (live = false)
+  }, [source, tz, isBackup, isCsv])
+
+  // A spreadsheet is read again whenever its columns are matched differently, so the counts below stay true.
+  useEffect(() => {
+    if (!csv) return
+    let live = true
+    parseInWorker({ kind: 'csv-map', ...csv, tz }).then(
+      (parsed) => live && setState({ step: 'preview', parsed }),
       (e: Error) => live && setState({ step: 'error', message: e.message }),
     )
     return () => void (live = false)
-  }, [source, tz, isBackup])
+  }, [csv, tz])
 
   if (state.step === 'reading')
     return (
@@ -68,7 +92,7 @@ function Body({ source, calendars, tz, onClose }: { source: ImportSource; calend
     return (
       <div className="flex flex-col gap-3">
         <Heading slot="title" className="text-base font-semibold">Couldn’t read {source.name}</Heading>
-        <p className="text-sm text-muted">It doesn’t look like a calendar file. Export an <b>.ics</b> file from your calendar app and try again.</p>
+        <p className="text-sm text-muted">It doesn’t look like a calendar file. Export an <b>.ics</b> or <b>.csv</b> file from your calendar app and try again.</p>
         <p className="rounded-md bg-sunken px-3 py-2 font-mono text-2xs text-muted">{state.message}</p>
         <div className="flex justify-end"><Button onPress={onClose} className="btn btn-primary">Close</Button></div>
       </div>
@@ -124,8 +148,10 @@ function Body({ source, calendars, tz, onClose }: { source: ImportSource; calend
     <div className="flex flex-col gap-4">
       <div>
         <Heading slot="title" className="text-base font-semibold">Import {parsed.name ? `“${parsed.name}”` : source.name}</Heading>
-        <p className="mt-0.5 text-sm text-muted">From {parsed.app === 'Unknown app' ? 'a calendar file' : parsed.app}</p>
+        <p className="mt-0.5 text-sm text-muted">From {parsed.app === 'Unknown app' ? (isCsv ? 'a spreadsheet' : 'a calendar file') : parsed.app}</p>
       </div>
+
+      {csv && <Columns {...csv} first={parsed.events[0]} onChange={(mapping) => setCsv({ ...csv, mapping })} />}
 
       <ul className="flex flex-wrap gap-1.5" aria-label="What’s in the file">
         {facts.map((f) => <li key={f} className="tnum rounded-md bg-sunken px-2 py-1 text-xs font-medium">{f}</li>)}
@@ -193,6 +219,40 @@ function Body({ source, calendars, tz, onClose }: { source: ImportSource; calend
           Import {s.events.toLocaleString()} event{s.events === 1 ? '' : 's'}
         </Button>
       </div>
+    </div>
+  )
+}
+
+const FIELDS: [CsvField, string][] = [['title', 'Title'], ['startDate', 'Start date'], ['startTime', 'Start time'], ['endDate', 'End date'], ['endTime', 'End time'], ['allDay', 'All day'], ['location', 'Location'], ['notes', 'Notes']]
+const ORDERS: { id: DateOrder; label: string }[] = [{ id: 'dmy', label: 'Day / month / year' }, { id: 'mdy', label: 'Month / day / year' }, { id: 'ymd', label: 'Year - month - day' }]
+
+/** Which column is which, and how its dates are written, shown with the first event so a wrong match is obvious. */
+function Columns({ guess, mapping, first, onChange }: { guess: CsvGuess; mapping: CsvMapping; first?: ParsedCalendar['events'][number]; onChange: (m: CsvMapping) => void }) {
+  const incomplete = mapping.columns.title === undefined || mapping.columns.startDate === undefined
+  const columns = [{ id: 'none', label: 'Not in the file' }, ...guess.table.headers.map((h, i) => ({ id: String(i), label: h || `Column ${i + 1}` }))]
+  const span = first && (first.allDay ? `${first.start}, all day` : `${first.start.slice(0, 10)}, ${first.start.slice(11, 16)} – ${first.end.slice(11, 16)}`)
+  return (
+    <div className="flex flex-col gap-3">
+      <details open={incomplete} className="group rounded-md border border-line">
+        <summary className="flex cursor-default items-center justify-between px-3 py-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-focus">
+          Columns
+          <span className="flex items-center gap-1.5 text-xs font-normal text-muted">{incomplete ? 'Choose the title and start date' : 'Matched by name'}<ChevronRight className="size-3.5 transition-transform group-open:rotate-90" /></span>
+        </summary>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-line p-3">
+          {FIELDS.map(([f, label]) => (
+            <div key={f} className="min-w-0">
+              <p className="mb-0.5 text-2xs text-muted" aria-hidden>{label}</p>
+              <Picker label={`${label} column`} value={String(mapping.columns[f] ?? 'none')} options={columns} onChange={(v) => onChange({ ...mapping, columns: { ...mapping.columns, [f]: v === 'none' ? undefined : Number(v) } })} />
+            </div>
+          ))}
+        </div>
+      </details>
+      <div className="flex items-center gap-3">
+        <span className="shrink-0 text-sm">Dates are</span>
+        <Picker label="Date order" className="flex-1" value={mapping.order} options={ORDERS} onChange={(v) => onChange({ ...mapping, order: v as DateOrder })} />
+      </div>
+      {!guess.orderCertain && <p className="text-xs text-muted">Every date in this file could be read two ways, so check this one.</p>}
+      {first && <p className="tnum rounded-md bg-sunken px-3 py-2 text-xs"><span className="text-muted">First event: </span><b className="font-semibold">{first.title}</b>, {span}</p>}
     </div>
   )
 }

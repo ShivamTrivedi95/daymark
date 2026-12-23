@@ -3,12 +3,12 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, type RefObject } fr
 import { Button, Dialog, Heading, Modal, ModalOverlay, Popover } from 'react-aria-components'
 import { MenuButton, Menus } from './MenuButton'
 import { db } from '../data/db'
-import { deleteOccurrence, duplicateOccurrence } from '../data/mutations'
-import type { CalendarRow, EventRow, Occurrence } from '../engine/model'
+import { deleteOccurrence, duplicateOccurrence, type Scope } from '../data/mutations'
+import { isOwn, type CalendarRow, type DraftInit, type EventRow, type Occurrence } from '../engine/model'
 import { msToDate } from '../engine/time'
 import { Temporal } from '../lib/temporal'
-import { describeRule, fullDate, timeRange } from './format'
-import { Close, Copy, Pencil, Pin, Repeat, Trash, Video } from './icons'
+import { describeRule, fullDate, reminderLabel, timeRange, zoneCity } from './format'
+import { Bell, Close, Copy, Pencil, Pin, Repeat, Trash, Video } from './icons'
 
 /*
   One panel for an event: what it is (click), and how to change it (Edit, double-click, or a new event).
@@ -20,7 +20,7 @@ const loadEditor = () => import('./EventEditor')
 const EventEditor = lazy(loadEditor)
 if (typeof window !== 'undefined') (window.requestIdleCallback ?? setTimeout)(() => void loadEditor())
 
-export type DraftInit = { start: number; end: number; allDay: boolean; calendarId?: string; title?: string }
+export type { DraftInit }
 export type PanelState = { kind: 'view'; occurrence: Occurrence } | { kind: 'edit'; occurrence?: Occurrence; init?: DraftInit }
 
 type Props = {
@@ -31,6 +31,8 @@ type Props = {
   hour12: boolean
   firstDay: number
   sheet: boolean
+  /** On a folding screen: details stay open on the second half, beside a calendar you can still use. */
+  dock: boolean
   onChange: (s: PanelState | null) => void
   /** Live position of a new event while its times are being edited, so the grid can draw it. */
   onDraft: (d: DraftInit | null) => void
@@ -58,19 +60,21 @@ function Tool({ label, keys, onPress, children }: { label: string; keys?: string
 function View({ o, row, calendar, tz, hour12, onEdit, onClose }: { o: Occurrence; row: EventRow | undefined; calendar?: CalendarRow; tz: string; hour12: boolean; onEdit: () => void; onClose: () => void }) {
   const color = o.color ?? calendar?.color ?? 'blue'
   const otherZone = row?.tz && row.tz !== tz && !o.allDay ? row.tz : null
+  const locked = !!calendar?.link
   const partOfSeries = o.recurring || !!row?.recurrenceId
-  const remove = (scope: 'this' | 'all') => (onClose(), void deleteOccurrence(o, tz, scope))
+  const remove = (scope: Scope) => (onClose(), void deleteOccurrence(o, tz, scope))
 
   // Listen on the whole panel: when it opens, focus sits on the dialog itself, outside this element.
   const ref = useRef<HTMLDivElement>(null)
-  const keys = useRef({ onEdit, remove, partOfSeries })
-  useLayoutEffect(() => void (keys.current = { onEdit, remove, partOfSeries }))
+  const keys = useRef({ onEdit, remove, partOfSeries, locked })
+  useLayoutEffect(() => void (keys.current = { onEdit, remove, partOfSeries, locked }))
   useEffect(() => {
     const dialog = ref.current?.closest<HTMLElement>('[role=dialog]')
     if (!dialog) return
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, textarea, [role=menu]')) return
       const k = keys.current
+      if (k.locked) return
       if (e.key === 'e') k.onEdit()
       else if ((e.key === 'Delete' || e.key === 'Backspace') && !k.partOfSeries) k.remove('this')
       else return
@@ -83,11 +87,11 @@ function View({ o, row, calendar, tz, hour12, onEdit, onClose }: { o: Occurrence
   return (
     <div ref={ref} className="flex flex-col gap-3">
       <div className="-mr-1.5 -mt-1.5 flex items-center justify-end gap-0.5">
-        <Tool label="Edit" keys="E" onPress={onEdit}><Pencil /></Tool>
-        <Tool label="Duplicate" onPress={() => (onClose(), void duplicateOccurrence(o, tz))}><Copy /></Tool>
-        {partOfSeries ? (
+        {!locked && <Tool label="Edit" keys="E" onPress={onEdit}><Pencil /></Tool>}
+        <Tool label={locked ? 'Copy to my calendar' : 'Duplicate'} onPress={() => (onClose(), void duplicateOccurrence(o, tz))}><Copy /></Tool>
+        {locked ? null : partOfSeries ? (
           <MenuButton label="Delete" className={toolButton} menu={(close) => (
-            <Menus kind="list" label="Delete" close={close} onAction={(k) => remove(k as 'this' | 'all')} items={[{ id: 'this', label: 'Delete this event' }, { id: 'all', label: 'Delete all events in the series', danger: true }]} />
+            <Menus kind="list" label="Delete" close={close} onAction={(k) => remove(k as Scope)} items={[{ id: 'this', label: 'Delete this event' }, ...(o.recurring ? [{ id: 'following', label: 'Delete this and later events' }] : []), { id: 'all', label: 'Delete all events in the series', danger: true }]} />
           )}>
             <Trash />
           </MenuButton>
@@ -107,7 +111,7 @@ function View({ o, row, calendar, tz, hour12, onEdit, onClose }: { o: Occurrence
           <p className="tnum mt-0.5 text-sm text-muted">{whenText(o, tz, hour12)}</p>
           {otherZone && (
             <p className="tnum text-xs text-muted">
-              {timeRange(o.start, o.end, otherZone, hour12)} in {otherZone.split('/').pop()!.replace(/_/g, ' ')}
+              {timeRange(o.start, o.end, otherZone, hour12)} in {zoneCity(otherZone)}
             </p>
           )}
         </div>
@@ -126,19 +130,20 @@ function View({ o, row, calendar, tz, hour12, onEdit, onClose }: { o: Occurrence
             <span aria-hidden className="grid size-4 shrink-0 place-items-center"><span className="size-2 rounded-full" style={{ background: `var(--ev-${calendar.color}-solid)` }} /></span>
             <dd>
               {calendar.name}
+              {locked && <span className="ml-2 whitespace-nowrap rounded bg-sunken px-1.5 py-0.5 text-2xs font-medium text-muted">Followed, read-only</span>}
               {o.status === 'tentative' && <span className="ml-2 rounded bg-sunken px-1.5 py-0.5 text-2xs font-medium text-muted">Tentative</span>}
               {!o.busy && <span className="ml-2 rounded bg-sunken px-1.5 py-0.5 text-2xs font-medium text-muted">Free</span>}
             </dd>
           </div>
         )}
         {row?.reminders?.length ? (
-          <div className="flex items-center gap-2 text-muted"><dt className="sr-only">Reminders</dt><span aria-hidden className="w-4 text-center">⏰</span><dd>{row.reminders.map((m) => (m === 0 ? 'At start' : m < 60 ? `${m} min before` : `${m / 60} h before`)).join(', ')}</dd></div>
+          <div className="flex items-center gap-2 text-muted"><dt className="sr-only">Reminders</dt><Bell className="shrink-0" /><dd className="tnum">{row.reminders.map((m) => reminderLabel(m, o.allDay, hour12)).join(', ')}</dd></div>
         ) : null}
       </dl>
 
       {row?.notes && <p className="max-h-40 overflow-y-auto whitespace-pre-line break-words rounded-md bg-sunken px-3 py-2 text-sm text-muted scroll-quiet">{row.notes}</p>}
 
-      {row?.url && (
+      {row?.url && /^https?:/i.test(row.url) && (
         <a href={row.url} target="_blank" rel="noreferrer noopener" className="ml-6 inline-flex h-8 w-fit items-center gap-2 rounded-md bg-accent px-3 text-sm font-medium text-accent-fg transition-[filter] hover:brightness-110">
           <Video /> {/meet\.google|zoom\.us|teams\.|whereby|jit\.si|webex/.test(row.url) ? 'Join call' : 'Open link'}
         </a>
@@ -147,7 +152,26 @@ function View({ o, row, calendar, tz, hour12, onEdit, onClose }: { o: Occurrence
   )
 }
 
-export function EventPanel({ state, anchor, calendars, tz, hour12, firstDay, sheet, onChange, onDraft }: Props) {
+/** Pulling the sheet down by its handle closes it; letting go early drops it back. */
+function pullDown(e: React.PointerEvent<HTMLElement>, close: () => void) {
+  const grab = e.currentTarget
+  const sheet = grab.closest<HTMLElement>('.sheet')!
+  const from = e.clientY
+  let dy = 0
+  grab.setPointerCapture(e.pointerId)
+  const move = (ev: PointerEvent) => (sheet.style.translate = `0 ${(dy = Math.max(0, ev.clientY - from))}px`)
+  const up = (ev: PointerEvent) => {
+    grab.removeEventListener('pointermove', move)
+    if (ev.type === 'pointerup' && dy > 90) return close()
+    sheet.animate([{ translate: `0 ${dy}px` }, { translate: '0 0' }], { duration: 200, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
+    sheet.style.translate = ''
+  }
+  grab.addEventListener('pointermove', move)
+  grab.addEventListener('pointerup', up, { once: true })
+  grab.addEventListener('pointercancel', up, { once: true })
+}
+
+export function EventPanel({ state, anchor, calendars, tz, hour12, firstDay, sheet, dock, onChange, onDraft }: Props) {
   const o = state?.occurrence
   const row = useLiveQuery(() => (o ? db.events.get(o.eventId) : undefined), [o?.eventId])
   const calendar = calendars.find((c) => c.id === o?.calendarId)
@@ -160,15 +184,22 @@ export function EventPanel({ state, anchor, calendars, tz, hour12, firstDay, she
     <View o={state.occurrence} row={row} calendar={calendar} tz={tz} hour12={hour12} onEdit={() => onChange({ kind: 'edit', occurrence: state.occurrence })} onClose={close} />
   ) : (
     <Suspense fallback={<div className="h-80" />}>
-      <EventEditor occurrence={state.occurrence} init={state.init} calendars={calendars} tz={tz} hour12={hour12} firstDay={firstDay} onDone={close} onDraft={onDraft} />
+      <EventEditor occurrence={state.occurrence} init={state.init} calendars={calendars.filter(isOwn)} tz={tz} hour12={hour12} firstDay={firstDay} onDone={close} onDraft={onDraft} />
     </Suspense>
   )
+
+  if (dock)
+    return state && (
+      <div className="fold-pane" onKeyDown={(e) => e.key === 'Escape' && !e.defaultPrevented && (close(), (anchor.current as HTMLElement | null)?.focus?.())}>
+        <Dialog key={`${o?.key}${editing}`} aria-label={label} className="p-4 outline-none">{body}</Dialog>
+      </div>
+    )
 
   if (sheet)
     return (
       <ModalOverlay isOpen={!!state} isDismissable onOpenChange={onOpenChange} className="drawer-overlay fixed inset-0 z-50 flex items-end bg-black/30">
         <Modal className="sheet max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-raised px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 shadow-pop outline-none scroll-quiet">
-          <div aria-hidden className="mx-auto mb-3 h-1 w-9 rounded-full bg-line-strong" />
+          <div aria-hidden onPointerDown={(e) => pullDown(e, close)} className="-mx-4 -mt-2 grid h-7 touch-none place-items-center"><span className="h-1 w-9 rounded-full bg-line-strong" /></div>
           <Dialog aria-label={label} className="outline-none">{body}</Dialog>
         </Modal>
       </ModalOverlay>
@@ -182,7 +213,7 @@ export function EventPanel({ state, anchor, calendars, tz, hour12, firstDay, she
       placement="end top"
       offset={8}
       // Clicking another event while one is open should open that one, not just close this one.
-      shouldCloseOnInteractOutside={(el) => !el.closest('.ev, [data-allday], [data-month-item]')}
+      shouldCloseOnInteractOutside={(el) => !el.closest('.ev, [data-allday], [data-month-item], [data-agenda-item]')}
       className={`details shadow-pop max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-(--radius-lg) bg-raised p-4 outline-none scroll-quiet ${editing ? 'w-[25rem]' : 'w-[22rem]'}`}
     >
       <Dialog aria-label={label} className="outline-none">{body}</Dialog>

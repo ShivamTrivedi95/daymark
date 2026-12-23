@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Dialog, Modal, ModalOverlay, Radio, RadioGroup } from 'react-aria-components'
-import { downloadBackup, exportCalendars } from '../data/backup'
-import { addCalendar, redo, undo } from '../data/mutations'
+import { downloadBackup, exportCalendars, readText } from '../data/backup'
+import { db } from '../data/db'
+import { addCalendar, deleteOccurrence, moveOccurrence, redo, undo } from '../data/mutations'
 import { useCalendars, useOccurrences } from '../data/useCalendar'
 import { dayBounds, days as daysFrom, isWeekend, msToDate, startOfWeek, systemZone, type PlainDate } from '../engine/time'
 import { Temporal } from '../lib/temporal'
@@ -10,28 +11,53 @@ import type { Command } from './CommandPalette'
 import { EventPanel, type DraftInit, type PanelState } from './EventPanel'
 import { monthYear, rangeTitle } from './format'
 import { useLayout, useMedia, useNow } from './hooks'
-import { ChevronLeft, ChevronRight, Command as CommandIcon, Menu, Plus } from './icons'
+import { ChevronLeft, ChevronRight, Command as CommandIcon, Menu, Plus, Search } from './icons'
+import { useInstall } from '../state/install'
 import type { ImportSource } from './ImportDialog'
-import { MonthGrid } from './MonthGrid'
+import { MenuButton, Menus } from './MenuButton'
+import type { QuickContext } from './quickSave'
 import { Sidebar } from './Sidebar'
 import { ThemeMenu } from './ThemeMenu'
+import { toast } from '../state/toast'
 import { Toasts } from './Toasts'
 import { WeekGrid } from './WeekGrid'
-import type { Occurrence } from '../engine/model'
+import { isOwn, type Occurrence } from '../engine/model'
+import { DENSITY } from '../theme/apply'
+import type { ThemeValues } from '../theme/share'
 
 // Opened rarely, so loaded when first needed (and fetched in idle time before that).
 const loadPalette = () => import('./CommandPalette')
 const loadImport = () => import('./ImportDialog')
 const CommandPalette = lazy(loadPalette)
 const ImportDialog = lazy(loadImport)
+const SubscribeDialog = lazy(() => import('./SubscribeDialog'))
 const ShortcutsDialog = lazy(() => import('./ShortcutsDialog'))
-if (typeof window !== 'undefined') (window.requestIdleCallback ?? setTimeout)(() => (void loadPalette(), void loadImport()))
+const SettingsDialog = lazy(() => import('./SettingsDialog'))
+const FreeSlots = lazy(() => import('./FreeSlots'))
+const CraftMeter = lazy(() => import('./CraftMeter'))
+const ThemeOffer = lazy(() => import('./ThemeOffer'))
+const FoldAgenda = lazy(() => import('./FoldAgenda'))
+const loadQuick = () => import('./QuickAdd')
+const QuickAdd = lazy(loadQuick)
+// Only the week is on the first screen; the other views follow while the browser is idle.
+const loadMonth = () => import('./MonthGrid')
+const loadAgenda = () => import('./AgendaView')
+const loadYear = () => import('./YearView')
+const MonthGrid = lazy(() => loadMonth().then((m) => ({ default: m.MonthGrid })))
+const AgendaView = lazy(loadAgenda)
+const YearView = lazy(loadYear)
+if (typeof window !== 'undefined') (window.requestIdleCallback ?? setTimeout)(() => [loadPalette, loadImport, loadMonth, loadAgenda, loadYear, loadQuick].forEach((load) => void load()))
+
+const AGENDA_STEP = 42
+const VIEW_NAME: Record<string, string> = { 1: 'Day', 3: '3 days', 7: 'Week', month: 'Month', agenda: 'Agenda', year: 'Year' }
+const PERIOD: Record<string, string> = { 1: 'day', 3: '3 days', 7: 'week', month: 'month', agenda: 'week', year: 'year' }
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
 export function App() {
   const s = useSettings()
-  const tz = useMemo(() => systemZone(), [])
+  const tz = s.timeZone ?? systemZone()
+  const install = useInstall()
   const now = useNow()
   // useNow re-renders every minute, so a tab left open past midnight moves "today" along.
   const todayKey = msToDate(now, tz).toString()
@@ -39,13 +65,24 @@ export function App() {
   const [anchor, setAnchor] = useState<PlainDate>(today)
   const [direction, setDirection] = useState(0)
   const [drawer, setDrawer] = useState(false)
-  const layout = useLayout()
+  // A folding screen: "book" has the hinge down the middle, "flip" across it.
+  const book = useMedia('(horizontal-viewport-segments: 2)')
+  const fold = useMedia('(vertical-viewport-segments: 2)') || book
+  const wide = useLayout()
+  const layout = book ? (wide === 'desktop' ? 'tablet' : 'phone') : wide
   const tiny = !useMedia('(width >= 22.5rem)')
   const phone = layout === 'phone'
+  // Half a folded screen and the smallest phones have no room for the year beside the buttons.
+  const short = phone && (book || tiny) ? 'month' : phone
 
   // Phones show at most three days (one on the smallest screens) or the month; wider screens anything.
   const maxDays: ViewDays = phone ? (tiny ? 1 : 3) : 7
-  const view: View = s.view === 'month' ? 'month' : (Math.min(s.view, maxDays) as ViewDays)
+  const view: View = typeof s.view === 'string' ? s.view : (Math.min(s.view, maxDays) as ViewDays)
+  // The agenda grows as it's scrolled, and starts short again from a new date.
+  const [reach, setReach] = useState({ from: '', days: AGENDA_STEP })
+  const anchorKey = anchor.toString()
+  const agendaDays = reach.from === anchorKey ? reach.days : AGENDA_STEP
+  const moreAgenda = useCallback(() => setReach((r) => ({ from: anchorKey, days: (r.from === anchorKey ? r.days : AGENDA_STEP) + AGENDA_STEP })), [anchorKey])
   const month = anchor.with({ day: 1 })
   const weeks = useMemo(() => {
     if (view !== 'month') return []
@@ -55,12 +92,14 @@ export function App() {
   }, [view, month, s.firstDay])
   const visible = useMemo(() => {
     if (view === 'month') return weeks.flat()
+    if (view === 'agenda') return daysFrom(anchor, agendaDays)
+    if (view === 'year') return daysFrom(anchor.with({ month: 1, day: 1 }), anchor.daysInYear)
     if (view === 7) {
       const week = daysFrom(startOfWeek(anchor, s.firstDay), 7)
       return s.showWeekends ? week : week.filter((d) => !isWeekend(d))
     }
     return daysFrom(anchor, view)
-  }, [anchor, view, weeks, s.firstDay, s.showWeekends])
+  }, [anchor, view, weeks, agendaDays, s.firstDay, s.showWeekends])
 
   const from = dayBounds(visible[0], tz)[0]
   const to = dayBounds(visible[visible.length - 1], tz)[1]
@@ -69,7 +108,7 @@ export function App() {
 
   const go = useCallback((dir: number) => {
     setDirection(dir)
-    setAnchor((a) => (view === 'month' ? a.with({ day: 1 }).add({ months: dir }) : a.add({ days: dir * view })))
+    setAnchor((a) => (view === 'month' ? a.with({ day: 1 }).add({ months: dir }) : view === 'year' ? a.add({ years: dir }) : a.add({ days: dir * (view === 'agenda' ? 7 : view) })))
   }, [view])
   const goTo = useCallback((d: PlainDate) => {
     setDirection(Math.sign(d.since(visible[0]).days) || 0)
@@ -78,6 +117,7 @@ export function App() {
   }, [visible])
   const goToday = useCallback(() => goTo(today), [goTo, today])
   const openDay = useCallback((d: PlainDate) => (setSettings({ view: 1 }), goTo(d)), [goTo])
+  const openMonth = useCallback((d: PlainDate) => (setSettings({ view: 'month' }), goTo(d)), [goTo])
 
   /* ---- The event panel: details on click, the editor for edits and new events. */
   const [panel, setPanelState] = useState<PanelState | null>(null)
@@ -92,7 +132,9 @@ export function App() {
     setPanelState(st)
   }, [])
   const onOpen = useCallback((o: Occurrence, el: HTMLElement) => ((panelAnchor.current = el), setDraft(null), setPanel({ kind: 'view', occurrence: o })), [setPanel])
-  const onEdit = useCallback((o: Occurrence, el: HTMLElement) => ((panelAnchor.current = el), setDraft(null), setPanel({ kind: 'edit', occurrence: o })), [setPanel])
+  const locked = useMemo(() => new Set(calendars?.filter((c) => c.link).map((c) => c.id)), [calendars])
+  const isLocked = useCallback((o: Occurrence) => locked.has(o.calendarId), [locked])
+  const onEdit = useCallback((o: Occurrence, el: HTMLElement) => ((panelAnchor.current = el), setDraft(null), setPanel({ kind: locked.has(o.calendarId) ? 'view' : 'edit', occurrence: o })), [setPanel, locked])
   const onCreate = useCallback((init: DraftInit, tap?: boolean, el?: HTMLElement) => {
     // The first click outside an open panel closes it, like every popover; it doesn't also start a new event.
     if (tap && (panelOpen.current || performance.now() - closedAt.current < 350)) return setPanel(null)
@@ -103,16 +145,68 @@ export function App() {
   const draftRef = useCallback((el: HTMLElement | null) => void (el && (panelAnchor.current = el)), [])
   const newEvent = useCallback(() => {
     // The next half hour today, or 9 AM on the first day shown when today isn't on screen.
-    const shown = visible.some((d) => d.equals(today)) || view === 'month' ? today : visible[0]
+    const shown = visible.some((d) => d.equals(today)) || view === 'month' || view === 'year' ? today : visible[0]
     const start = shown.equals(today) ? Math.ceil((now + 60_000) / 1_800_000) * 1_800_000 : dayBounds(shown, tz)[0] + 9 * 3_600_000
-    onCreate({ allDay: false, start, end: start + 3_600_000 })
-  }, [visible, today, view, now, tz, onCreate])
+    onCreate({ allDay: false, start, end: start + s.defaultLength * 60_000 })
+  }, [visible, today, view, now, tz, onCreate, s.defaultLength])
+
+  /* ---- Going to one event: from search, or a reminder. Shows its calendar if it was hidden, then opens it. */
+  const reveal = useCallback(async (o: Occurrence) => {
+    const cal = calendars?.find((c) => c.id === o.calendarId)
+    if (cal && !cal.visible) await db.calendars.update(cal.id, { visible: true })
+    if (getSettings().view === 'year') setSettings({ view: 1 })
+    goTo(o.allDay ? Temporal.PlainDate.from(o.startDate!) : msToDate(o.start, tz))
+    const until = performance.now() + 1500
+    const look = () => {
+      const el = document.querySelector<HTMLElement>(`[data-key="${CSS.escape(o.key)}"]`)
+      if (el) return el.scrollIntoView({ block: 'center' }), onOpen(o, el)
+      // Folded into "+3 more", or a hidden weekend: open it from the New button instead.
+      if (performance.now() > until) return newButton.current && onOpen(o, newButton.current)
+      requestAnimationFrame(look)
+    }
+    requestAnimationFrame(look)
+  }, [calendars, goTo, tz, onOpen])
+
+  const setZoom = useCallback((z: number) => typeof view === 'number' && setSettings({ zoom: { ...getSettings().zoom, [view]: z } }), [view])
+  const nudge = useCallback((factor: number) => typeof view === 'number' && void import('./zoom').then((m) => m.nudgeZoom(view, factor)), [view])
 
   /* ---- Import: pick a file, drop one anywhere, or paste .ics text. */
   const [importing, setImporting] = useState<ImportSource | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const openFile = useCallback(() => fileInput.current?.click(), [])
-  const readFile = (file: File) => void file.text().then((text) => setImporting({ name: file.name, text }))
+  const [following, setFollowing] = useState<string | null>(null)
+  const follow = useCallback(() => (setDrawer(false), setFollowing('')), [])
+  // A theme, from a link (after the #) or a file.
+  const [offer, setOffer] = useState<ThemeValues | null>(null)
+  const openText = useCallback(async (f: ImportSource) => {
+    const theme = f.text.includes('daymark-theme') && (await import('../theme/share')).parseThemeFile(f.text)
+    if (theme) setOffer(theme)
+    else setImporting(f)
+  }, [])
+  const readFile = useCallback((file: File) => void readText(file).then((text) => openText({ name: file.name, text })), [openText])
+  useEffect(() => {
+    const look = async () => {
+      const { hash } = location
+      // A webcal:// link, or an “add to Daymark” button on a page. After the #, so the address never reaches a server.
+      if (hash.startsWith('#follow=')) {
+        history.replaceState(null, '', location.pathname + location.search)
+        try {
+          setFollowing(decodeURIComponent(hash.slice(8)))
+        } catch {
+          setFollowing('')
+        }
+        return
+      }
+      if (!hash.startsWith('#theme=')) return
+      history.replaceState(null, '', location.pathname + location.search)
+      const theme = (await import('../theme/share')).parseThemeHash(hash)
+      if (theme) setOffer(theme)
+      else toast('That theme link is incomplete')
+    }
+    void look()
+    window.addEventListener('hashchange', look)
+    return () => window.removeEventListener('hashchange', look)
+  }, [])
   const [dropping, setDropping] = useState(false)
   useEffect(() => {
     let depth = 0
@@ -131,6 +225,7 @@ export function App() {
     const paste = (e: ClipboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea, [contenteditable]')) return
       const text = e.clipboardData?.getData('text') ?? ''
+      if (/^(webcals?:\/\/\S+|https?:\/\/\S+\.ics(\?\S*)?)$/i.test(text.trim())) return e.preventDefault(), setFollowing(text.trim())
       if (!/BEGIN:VCALENDAR/i.test(text)) return
       e.preventDefault()
       setImporting({ name: 'Pasted calendar', text })
@@ -147,26 +242,53 @@ export function App() {
       window.removeEventListener('drop', drop)
       window.removeEventListener('paste', paste)
     }
+  }, [readFile])
+
+  /* ---- Reminders, offline and files from the system start after the first screen is up. */
+  const latest = { onFile: openText, onDate: (iso: string) => goTo(Temporal.PlainDate.from(iso)), onNew: newEvent }
+  const hooks = useRef(latest)
+  useEffect(() => void (hooks.current = latest))
+  useEffect(() => {
+    const id = setTimeout(() => void import('../background').then((m) => m.startBackground(() => hooks.current)), 300)
+    return () => clearTimeout(id)
   }, [])
 
-  /* ---- ⌘K and ? */
-  const [palette, setPalette] = useState(false)
+  /* ---- ⌘K, /, Q and ? */
+  const [palette, setPalette] = useState<'all' | 'search' | null>(null)
+  const [quick, setQuick] = useState(false)
+  const [free, setFree] = useState(false)
+  const [settings, setSettingsOpen] = useState(false)
   const [help, setHelp] = useState(false)
+  const context = useMemo((): QuickContext => ({
+    calendars: calendars?.filter(isOwn) ?? [], today, now, tz, hour12: s.hour12, length: s.defaultLength, reminder: s.defaultReminder,
+    calendarId: ((own) => own.find((c) => c.id === s.defaultCalendar) ?? own.find((c) => c.visible) ?? own[0])(calendars?.filter(isOwn) ?? [])?.id ?? '',
+  }), [calendars, today, now, tz, s.hour12, s.defaultLength, s.defaultReminder, s.defaultCalendar])
   const setView = (v: View) => setSettings({ view: v })
   const cycleMode = () => setSettings({ mode: getSettings().mode === 'dark' ? 'light' : 'dark' })
   const commands: Command[] = [
     { id: 'new', label: 'New event', section: 'Events', keys: 'C', run: newEvent },
+    { id: 'quick', label: 'Quick add, in words', section: 'Events', keys: 'Q', run: () => setQuick(true) },
+    { id: 'search', label: 'Search events', section: 'Events', keys: '/', run: () => setPalette('search') },
+    { id: 'free', label: 'Find a free slot', section: 'Events', keys: 'F', run: () => setFree(true) },
     { id: 'undo', label: 'Undo', section: 'Events', keys: 'Z', run: () => void undo() },
     { id: 'redo', label: 'Redo', section: 'Events', keys: 'Shift Z', run: () => void redo() },
     { id: 'today', label: 'Go to today', section: 'Go to', keys: 'T', run: goToday },
-    { id: 'next', label: view === 'month' ? 'Next month' : view === 1 ? 'Next day' : view === 3 ? 'Next 3 days' : 'Next week', section: 'Go to', keys: 'J', run: () => go(1) },
-    { id: 'prev', label: view === 'month' ? 'Previous month' : view === 1 ? 'Previous day' : view === 3 ? 'Previous 3 days' : 'Previous week', section: 'Go to', keys: 'K', run: () => go(-1) },
+    { id: 'next', label: `Next ${PERIOD[view]}`, section: 'Go to', keys: 'J', run: () => go(1) },
+    { id: 'prev', label: `Previous ${PERIOD[view]}`, section: 'Go to', keys: 'K', run: () => go(-1) },
     { id: 'v1', label: 'Day view', section: 'View', keys: 'D', run: () => setView(1) },
     ...(!tiny ? [{ id: 'v3', label: '3-day view', section: 'View', keys: 'X', run: () => setView(3) }] : []),
     ...(!phone ? [{ id: 'v7', label: 'Week view', section: 'View', keys: 'W', run: () => setView(7) }] : []),
     { id: 'vm', label: 'Month view', section: 'View', keys: 'M', run: () => setView('month') },
+    { id: 'va', label: 'Agenda view', section: 'View', keys: 'A', run: () => setView('agenda') },
+    { id: 'vy', label: 'Year view', section: 'View', keys: 'Y', run: () => setView('year') },
     ...(!phone ? [{ id: 'weekends', label: s.showWeekends ? 'Hide weekends' : 'Show weekends', section: 'View', run: () => setSettings({ showWeekends: !s.showWeekends }) }] : []),
-    { id: 'import', label: 'Import a calendar (.ics)…', section: 'Calendars', run: openFile },
+    ...(typeof view === 'number' ? [
+      { id: 'zin', label: 'Taller hours', section: 'View', keys: '+', run: () => nudge(1.25) },
+      { id: 'zout', label: 'Shorter hours', section: 'View', keys: '-', run: () => nudge(0.8) },
+      { id: 'z0', label: 'Normal hours', section: 'View', keys: '0', run: () => nudge(0) },
+    ] : []),
+    { id: 'import', label: 'Import a calendar (.ics, .csv)…', section: 'Calendars', run: openFile },
+    { id: 'follow', label: 'Follow a calendar link…', section: 'Calendars', run: follow },
     { id: 'newcal', label: 'New calendar', section: 'Calendars', run: () => void addCalendar() },
     { id: 'export', label: 'Export all calendars (.ics)', section: 'Calendars', run: () => void exportCalendars() },
     { id: 'backup', label: 'Download a backup (.json)', section: 'Calendars', run: () => void downloadBackup() },
@@ -174,6 +296,10 @@ export function App() {
     { id: 'mode', label: getSettings().mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode', section: 'Appearance', run: cycleMode },
     { id: 'system', label: 'Follow the system light or dark mode', section: 'Appearance', run: () => setSettings({ mode: 'system' }) },
     { id: 'contrast', label: s.highContrast ? 'Turn off high contrast' : 'Turn on high contrast', section: 'Appearance', run: () => setSettings({ highContrast: !s.highContrast }) },
+    ...(['compact', 'comfortable', 'roomy'] as const).filter((d) => d !== s.density).map((density) => ({ id: `d-${density}`, label: `Density: ${density}`, section: 'Appearance', run: () => setSettings({ density }) })),
+    { id: 'craft', label: s.craft ? 'Hide the craft meter' : 'Show the craft meter', section: 'Help', run: () => setSettings({ craft: !s.craft }) },
+    { id: 'settings', label: 'Settings', section: 'Help', keys: ',', run: () => setSettingsOpen(true) },
+    ...(install ? [{ id: 'install', label: 'Install Daymark as an app', section: 'Help', run: install }] : []),
     { id: 'keys', label: 'Keyboard shortcuts', section: 'Help', keys: '?', run: () => setHelp(true) },
   ]
 
@@ -182,7 +308,7 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
       const mod = isMac ? e.metaKey : e.ctrlKey
-      if (mod && k === 'k') return e.preventDefault(), setPalette((p) => !p)
+      if (mod && k === 'k') return e.preventDefault(), setPalette((p) => (p ? null : 'all'))
       const t = e.target as HTMLElement
       if (t.closest('input, textarea, [contenteditable], [role=dialog], [role=menu], [role=listbox]')) return
       if (mod && k === 'z') return e.preventDefault(), void (e.shiftKey ? redo() : undo())
@@ -195,37 +321,51 @@ export function App() {
       else if (k === 'x') setView(3)
       else if (k === 'w') setView(7)
       else if (k === 'm') setView('month')
+      else if (k === 'a') setView('agenda')
+      else if (k === 'y') setView('year')
       else if (k === 'c') newEvent()
+      else if (k === 'q') setQuick(true)
+      else if (k === 'f') setFree(true)
+      else if (k === '+' || k === '=') nudge(1.25)
+      else if (k === '-') nudge(0.8)
+      else if (k === '0') nudge(0)
+      else if (k === ',') setSettingsOpen(true)
       else if (k === 'z') void (e.shiftKey ? redo() : undo())
       else if (e.key === '?') setHelp(true)
-      else if (k === 'g' || k === '/') setPalette(true)
+      else if (k === '/') setPalette('search')
+      else if (k === 'g') setPalette('all')
       else return
       e.preventDefault()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [go, goToday, newEvent])
+  }, [go, goToday, newEvent, nudge])
 
-  const sidebar = calendars && <Sidebar calendars={calendars} today={today} visible={view === 'month' ? daysFrom(month, month.daysInMonth) : visible} firstDay={s.firstDay} onPick={goTo} onImport={openFile} narrow={layout === 'laptop'} />
+  const sidebar = calendars && <Sidebar calendars={calendars} today={today} visible={view === 'month' ? daysFrom(month, month.daysInMonth) : view === 'agenda' || view === 'year' ? [anchor] : visible} firstDay={s.firstDay} onPick={goTo} onImport={openFile} onFollow={follow} onSettings={() => (setDrawer(false), setSettingsOpen(true))} narrow={layout === 'laptop'} />
   const showsToday = view === 'month' ? today.month === month.month && today.year === month.year : visible.some((d) => d.equals(today))
-  const viewOptions: { v: View; label: string }[] = phone
-    ? [{ v: 1, label: 'Day' }, ...(tiny ? [] : [{ v: 3 as View, label: '3 days' }]), { v: 'month', label: 'Month' }]
-    : [{ v: 1, label: 'Day' }, { v: 3, label: '3 days' }, { v: 7, label: 'Week' }, { v: 'month', label: 'Month' }]
-  const periodName = view === 'month' ? 'month' : view === 1 ? 'day' : view === 3 ? 'three days' : 'week'
+  const views: View[] = phone ? [1, ...(tiny ? [] : [3 as const]), 'month', 'agenda'] : [1, 3, 7, 'month', 'agenda', 'year']
+  const pickView = (v: string) => setView(/^\d$/.test(v) ? (Number(v) as ViewDays) : (v as View))
 
-  const viewSwitch = (
-    <RadioGroup aria-label="View" orientation="horizontal" value={String(view)} onChange={(v) => setView(v === 'month' ? 'month' : (Number(v) as ViewDays))} className="flex rounded-md bg-sunken p-0.5">
-      {viewOptions.map((o) => (
-        <Radio key={o.v} value={String(o.v)} className="segment">{o.label}</Radio>
+  // Six views fit side by side on a wide screen; on a tablet they'd squeeze out the date, so they fold into a menu.
+  const viewSwitch = phone || layout === 'desktop' ? (
+    <RadioGroup aria-label="View" orientation="horizontal" value={String(view)} onChange={pickView} className="flex rounded-md bg-sunken p-0.5">
+      {views.map((v) => (
+        <Radio key={v} value={String(v)} className="segment">{VIEW_NAME[v]}</Radio>
       ))}
     </RadioGroup>
+  ) : (
+    <MenuButton label={`View: ${VIEW_NAME[view]}`} className="flex h-8 items-center gap-1 rounded-md border border-line px-2.5 text-xs font-medium outline-none transition-colors hover:bg-hover data-focus-visible:ring-2 data-focus-visible:ring-focus" menu={(close) => (
+      <Menus kind="list" label="View" close={close} onAction={pickView} items={views.map((v) => ({ id: String(v), label: VIEW_NAME[v], hint: { 1: 'D', 3: 'X', 7: 'W', month: 'M', agenda: 'A', year: 'Y' }[v] }))} />
+    )}>
+      {VIEW_NAME[view]} <ChevronRight className="size-3 rotate-90 text-muted" />
+    </MenuButton>
   )
 
   return (
     <div className="flex h-full bg-bg">
       {(layout === 'desktop' || layout === 'laptop') && <aside className="shrink-0 border-r border-line">{sidebar}</aside>}
 
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main className={`flex min-w-0 flex-1 flex-col ${fold ? 'fold-main' : ''}`}>
         <header className="flex h-13 shrink-0 items-center gap-1.5 border-b border-line px-2 sm:gap-2 sm:px-3">
           {(phone || layout === 'tablet') && (
             <Button aria-label="Open calendars" onPress={() => setDrawer(true)} className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg">
@@ -233,27 +373,30 @@ export function App() {
             </Button>
           )}
           <h1 className="min-w-0 truncate px-1 text-base font-semibold tracking-tight sm:text-lg" aria-live="polite">
-            {view === 'month' ? monthYear(month) : rangeTitle(visible[0], visible[visible.length - 1], phone)}
+            {view === 'year' ? anchor.year : view === 'month' ? monthYear(month) : view === 'agenda' ? rangeTitle(anchor, anchor, short) : rangeTitle(visible[0], visible[visible.length - 1], short)}
           </h1>
           <div className="ml-auto flex items-center gap-1 sm:gap-1.5">
             <Button onPress={goToday} className={`h-8 rounded-md border border-line px-2.5 text-xs font-medium transition-colors hover:bg-hover ${showsToday ? 'text-muted' : 'text-fg'}`}>
               Today
             </Button>
             <div className="flex">
-              <Button aria-label={`Previous ${periodName}`} aria-keyshortcuts="K" onPress={() => go(-1)} className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg">
+              <Button aria-label={`Previous ${PERIOD[view]}`} aria-keyshortcuts="K" onPress={() => go(-1)} className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg">
                 <ChevronLeft />
               </Button>
-              <Button aria-label={`Next ${periodName}`} aria-keyshortcuts="J" onPress={() => go(1)} className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg">
+              <Button aria-label={`Next ${PERIOD[view]}`} aria-keyshortcuts="J" onPress={() => go(1)} className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg">
                 <ChevronRight />
               </Button>
             </div>
             {!phone && viewSwitch}
+            <Button aria-label="Search events" aria-keyshortcuts="/" onPress={() => setPalette('search')} className="grid size-8 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg">
+              <Search />
+            </Button>
             {!phone && (
-              <Button aria-label="Commands" aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'} onPress={() => setPalette(true)} className="hidden h-8 items-center gap-1 rounded-md px-2 text-xs text-muted hover:bg-hover hover:text-fg md:flex">
+              <Button aria-label="Commands" aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'} onPress={() => setPalette('all')} className="hidden h-8 items-center gap-1 rounded-md px-2 text-xs text-muted hover:bg-hover hover:text-fg md:flex">
                 <CommandIcon className="size-3.5" /> K
               </Button>
             )}
-            <ThemeMenu />
+            {!tiny && <ThemeMenu />}
             {!phone && (
               <Button ref={newButton} onPress={newEvent} aria-keyshortcuts="C" className="btn btn-primary ml-0.5 h-8 gap-1 px-2.5 text-xs">
                 <Plus className="size-3.5" /> New
@@ -262,10 +405,14 @@ export function App() {
           </div>
         </header>
 
-        {calendars && view === 'month' && (
-          <MonthGrid month={month} weeks={weeks} today={today} tz={tz} hour12={s.hour12} occurrences={occurrences} calendars={calendars} compact={phone} direction={direction} onOpen={onOpen} onCreate={onCreate} onPickDay={openDay} />
+        {calendars && typeof view === 'string' && (
+          <Suspense fallback={<div className="flex-1" />}>
+            {view === 'month' && <MonthGrid month={month} weeks={weeks} today={today} tz={tz} hour12={s.hour12} occurrences={occurrences} calendars={calendars} compact={phone} direction={direction} density={DENSITY[s.density]} textSize={s.textSize} onSwipe={go} onOpen={onOpen} onCreate={onCreate} onPickDay={openDay} />}
+            {view === 'agenda' && <AgendaView days={visible} today={today} now={now} tz={tz} hour12={s.hour12} occurrences={occurrences} calendars={calendars} compact={phone} onMore={agendaDays < 730 ? moreAgenda : null} onOpen={onOpen} onPickDay={openDay} />}
+            {view === 'year' && <YearView year={anchor.year} today={today} tz={tz} firstDay={s.firstDay} occurrences={occurrences} onPickDay={openDay} onPickMonth={openMonth} />}
+          </Suspense>
         )}
-        {calendars && view !== 'month' && (
+        {calendars && typeof view === 'number' && (
           <WeekGrid
             days={visible}
             today={today}
@@ -275,8 +422,18 @@ export function App() {
             calendars={calendars}
             workStart={s.workStart}
             workEnd={s.workEnd}
+            secondZone={s.secondZone}
+            defaultLength={s.defaultLength}
             direction={direction}
             compact={phone}
+            density={DENSITY[s.density]}
+            textSize={s.textSize}
+            zoom={s.zoom[view] ?? 1}
+            onZoom={setZoom}
+            onSwipe={go}
+            onMove={(o, start, end, copy) => moveOccurrence(o, start, end, tz, { copy })}
+            onDelete={(o) => deleteOccurrence(o, tz)}
+            locked={isLocked}
             onOpen={onOpen}
             onEdit={onEdit}
             onCreate={onCreate}
@@ -295,8 +452,13 @@ export function App() {
         )}
       </main>
 
+      {fold && calendars && !panel && (
+        <section aria-label="The next two weeks" className="fold-pane flex flex-col">
+          <Suspense><FoldAgenda from={showsToday ? today : visible[0]} today={today} now={now} tz={tz} hour12={s.hour12} calendars={calendars} onOpen={onOpen} onPickDay={openDay} /></Suspense>
+        </section>
+      )}
       {calendars && (
-        <EventPanel state={panel} anchor={panelAnchor} calendars={calendars} tz={tz} hour12={s.hour12} firstDay={s.firstDay} sheet={phone} onChange={setPanel} onDraft={setDraft} />
+        <EventPanel state={panel} anchor={panelAnchor} calendars={calendars} tz={tz} hour12={s.hour12} firstDay={s.firstDay} sheet={phone} dock={fold} onChange={setPanel} onDraft={setDraft} />
       )}
 
       {(phone || layout === 'tablet') && (
@@ -307,18 +469,25 @@ export function App() {
         </ModalOverlay>
       )}
 
-      <input ref={fileInput} type="file" accept=".ics,.ical,.ifb,.icalendar,text/calendar,.json,application/json" hidden onChange={(e) => (e.target.files?.[0] && readFile(e.target.files[0]), (e.target.value = ''))} data-testid="file-input" />
+      <input ref={fileInput} type="file" accept=".ics,.ical,.ifb,.icalendar,text/calendar,.csv,.tsv,text/csv,.json,application/json" hidden onChange={(e) => (e.target.files?.[0] && readFile(e.target.files[0]), (e.target.value = ''))} data-testid="file-input" />
       {dropping && (
         <div aria-hidden className="drop-zone pointer-events-none fixed inset-3 z-60 grid place-items-center rounded-2xl border-2 border-dashed border-accent bg-accent-soft/80 text-base font-semibold text-accent-text backdrop-blur-sm">
-          Drop a calendar file (.ics) to import it
+          Drop a calendar file (.ics or .csv) to import it
         </div>
       )}
 
       <Suspense>
-        {importing && calendars && <ImportDialog source={importing} calendars={calendars} tz={tz} onClose={() => setImporting(null)} />}
-        {palette && <CommandPalette open={palette} commands={commands} today={today} onGoTo={goTo} onClose={() => setPalette(false)} />}
+        {importing && calendars && <ImportDialog source={importing} calendars={calendars.filter(isOwn)} tz={tz} onClose={() => setImporting(null)} />}
+        {following !== null && calendars && <SubscribeDialog key={following} link={following} calendars={calendars} tz={tz} onImport={openFile} onClose={() => setFollowing(null)} />}
+        {palette && <CommandPalette mode={palette} commands={commands} context={context} onGoTo={goTo} onReveal={(o) => void reveal(o)} onClose={() => setPalette(null)} />}
+        {quick && calendars && <QuickAdd context={context} onEdit={onCreate} onClose={() => setQuick(false)} />}
+        {settings && calendars && <SettingsDialog calendars={calendars} themes={tiny} onClose={() => setSettingsOpen(false)} />}
+        {free && calendars && <FreeSlots calendars={calendars} today={today} now={now} tz={tz} onCreate={onCreate} onClose={() => setFree(false)} />}
         {help && <ShortcutsDialog open={help} onClose={() => setHelp(false)} />}
       </Suspense>
+      {/* Each on its own: a dialog that is already open would blink out while these load. */}
+      <Suspense>{offer && <ThemeOffer theme={offer} onDone={() => setOffer(null)} />}</Suspense>
+      <Suspense>{s.craft && <CraftMeter raised={phone} />}</Suspense>
       <Toasts raised={phone} />
     </div>
   )

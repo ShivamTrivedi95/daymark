@@ -1,0 +1,165 @@
+/*
+  The time grid's whole stylesheet, in plain CSS: it's shared with the installable week view (packages/week),
+  which has to look right on a page with no Tailwind and no reset. Colours are the theme engine's variables.
+*/
+
+.time-grid {
+  /* Three rem at comfortable density, times the zoom. On tall screens hours grow so the whole day fills the
+     window instead of ending in blank space, and zooming out stops there too. Mirrored in hourScale.ts. */
+  --hour: max((var(--room, 100dvh - 7.75rem)) / 24, 3rem * var(--density, 1) * var(--zoom, 1));
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  touch-action: pan-y;
+}
+.time-grid[data-second-zone] { --gutter: 8rem; }
+
+.wk-2xs { font-size: 0.6875rem; line-height: 1rem; }
+.wk-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-num { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum', 'cv11', 'ss01'; }
+.wk-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- Day names and the all-day strip, pinned while the hours scroll under them */
+.wk-head { position: sticky; top: 0; z-index: 30; background: var(--bg); }
+.wk-cols { display: grid; grid-template-columns: var(--gutter) repeat(var(--days), minmax(0, 1fr)); }
+.wk-zone { display: flex; align-items: flex-end; justify-content: flex-end; white-space: nowrap; padding: 0 0.5rem 0.375rem 0; color: var(--subtle); }
+.time-grid[data-compact] .wk-zone { display: none; }
+.wk-zone > .wk-truncate { width: 3.5rem; text-align: right; }
+.wk-zone > .wk-truncate + .wk-truncate { width: 3.75rem; }
+.wk-day { display: flex; align-items: baseline; gap: 0.375rem; padding: 0.625rem 0.5rem 0.375rem; color: var(--fg); }
+.time-grid[data-compact] .wk-day { flex-direction: column; align-items: center; gap: 0.125rem; }
+.wk-name { font-weight: 500; text-transform: uppercase; letter-spacing: 0.025em; color: var(--muted); }
+.wk-date { display: grid; place-items: center; min-width: 1.75rem; padding: 0 0.25rem; border-radius: 999px; font-size: 1.0625rem; font-weight: 600; line-height: 1.75rem; }
+.wk-day[data-weekend] .wk-date { color: var(--muted); }
+.wk-day[data-today] .wk-name { color: var(--accent-text); }
+.wk-day[data-today] .wk-date { background: var(--accent); color: var(--accent-fg); }
+
+.wk-allday { border-bottom: 1px solid var(--line-strong); }
+.wk-allday-label { display: flex; align-items: flex-start; justify-content: flex-end; padding: 0.25rem 0.5rem 0 0; color: var(--subtle); }
+.wk-strip { position: relative; grid-column: 2 / -1; display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); min-height: calc(var(--rows) * (var(--allday-row) + 2px) + 6px); }
+.wk-strip > .wk-cell { grid-row: 1 / -1; border-left: 1px solid var(--line); }
+.wk-bars { position: absolute; inset: 3px 0 auto; display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); grid-auto-rows: var(--allday-row); row-gap: 2px; pointer-events: none; }
+.wk-more { padding: 0 0.375rem; font-weight: 500; color: var(--muted); }
+.time-grid .wk-bar {
+  pointer-events: auto; display: flex; align-items: center; gap: 0.375rem; min-width: 0; margin: 0 3px; padding: 0 0.5rem;
+  border-radius: 5px; text-align: left; font-weight: 600; font-size: 0.6875rem; line-height: 1rem; color: var(--ev-t); background: var(--ev-f);
+}
+.wk-bar::before { content: ''; flex-shrink: 0; width: 0.375rem; height: 0.375rem; border-radius: 99px; background: var(--ev-s); }
+.wk-bar[data-free] { background: color-mix(in oklab, var(--ev-f) 55%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ev-s) 45%, transparent); }
+.wk-bar[data-cut-start] { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.wk-bar[data-cut-start]::before, .wk-bar[data-draft]::before { display: none; }
+.wk-bar[data-cut-end] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.time-grid .wk-bar[data-draft] { pointer-events: none; outline: 1.5px dashed var(--ev-s); outline-offset: -1.5px; }
+
+/* ---- Hours and days */
+.wk-hours { position: relative; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.wk-hour { position: relative; height: var(--hour); }
+.wk-hour > span { position: absolute; top: -0.5rem; right: 0.5rem; white-space: nowrap; color: var(--subtle); }
+.wk-hour > .wk-second { right: 4.25rem; }
+.time-grid[data-compact] .wk-hour > span { right: 0.375rem; }
+.wk-columns { display: contents; }
+.wk-column { position: relative; isolation: isolate; border-left: 1px solid var(--line); }
+.wk-off { position: absolute; inset-inline: 0; background: var(--sunken); }
+.wk-line { position: relative; height: var(--hour); }
+.wk-line + .wk-line { border-top: 1px solid var(--line); }
+.wk-events { position: absolute; inset: 0 0.375rem 0 0; }
+.wk-now { position: absolute; inset-inline: 0; z-index: 10; pointer-events: none; }
+.wk-now::before { content: ''; position: absolute; left: -5px; top: -4.5px; width: 9px; height: 9px; border-radius: 99px; background: var(--now); }
+.wk-now::after { content: ''; display: block; height: 2px; translate: 0 -50%; background: var(--now); }
+.wk-over { position: absolute; inset: 0; z-index: 20; pointer-events: none; }
+.wk-over > div { position: relative; grid-row: 1; }
+
+/* ---- What's written in an event */
+.wk-text { flex: 1; min-width: 0; padding: 0 0.375rem; }
+.wk-title { font-weight: 600; font-size: 0.75rem; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 1); overflow: hidden; }
+.wk-title.wk-truncate { display: block; }
+.wk-meta { margin-top: 0.125rem; font-size: 0.6875rem; line-height: 1rem; opacity: 0.85; }
+.wk-when { display: flex; align-items: center; gap: 0.25rem; }
+.wk-where { display: block; }
+.wk-when > svg { width: 0.625rem; height: 0.625rem; flex-shrink: 0; }
+.wk-text[data-short] {
+  display: flex; flex-wrap: wrap; align-content: flex-start; align-items: baseline; column-gap: 0.375rem; height: 1rem; overflow: hidden;
+  margin-top: clamp(0px, (var(--hour) * var(--least) - 1rem) / 2 - 1px, 0.25rem);
+}
+.wk-text[data-short] > .wk-title { display: block; max-width: 100%; font-size: 0.6875rem; line-height: 1rem; }
+.wk-text[data-short] > .wk-meta { margin: 0; flex-shrink: 0; }
+
+/* ---- The blocks themselves */
+/*
+  Event blocks. One shared rule set instead of inline styles, so a week with 2,000 events
+  recalculates styles from a handful of classes. Position comes in as plain numbers.
+*/
+.swipes { touch-action: pan-y; }
+[data-swiping] [data-slide] { translate: var(--swipe, 0); }
+[data-swiping='back'] [data-slide] { transition: translate 200ms var(--ease-out); }
+
+.ev, .ev-handles {
+  --indent: min(15%, 1.75rem);
+  position: absolute;
+  top: calc(var(--hour) * var(--top) + 1px);
+  height: calc(var(--hour) * var(--len) - var(--event-gap));
+  left: calc(var(--level) * var(--indent) + (100% - var(--level) * var(--indent)) * var(--at) + 1px);
+  width: calc((100% - var(--level) * var(--indent)) / var(--count) - 1px);
+}
+.ev {
+  display: flex;
+  overflow: hidden;
+  text-align: left;
+  color: var(--ev-t);
+  background: var(--ev-f);
+  border-radius: 6px;
+  border-left: 3px solid var(--ev-s);
+  box-shadow: 0 0 0 1px var(--bg);
+  outline-offset: 1px;
+  transition: background-color var(--dur-quick);
+}
+.ev:hover { background: var(--ev-h); }
+.ev[data-free] {
+  background: color-mix(in oklab, var(--ev-f) 45%, var(--bg));
+  box-shadow: 0 0 0 1px var(--bg), inset 0 0 0 1px color-mix(in oklab, var(--ev-s) 55%, transparent);
+}
+.ev[data-tentative] {
+  background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in oklab, var(--ev-s) 14%, transparent) 5px 10px);
+  box-shadow: 0 0 0 1px var(--bg), inset 0 0 0 1px color-mix(in oklab, var(--ev-s) 55%, transparent);
+}
+.ev[data-cut-top] { border-top-left-radius: 2px; border-top-right-radius: 2px; }
+.ev[data-cut-bottom] { border-bottom-left-radius: 2px; border-bottom-right-radius: 2px; }
+.ev-blue { --ev-f: var(--ev-blue-fill); --ev-h: var(--ev-blue-hover); --ev-t: var(--ev-blue-text); --ev-s: var(--ev-blue-stripe); }
+.ev-indigo { --ev-f: var(--ev-indigo-fill); --ev-h: var(--ev-indigo-hover); --ev-t: var(--ev-indigo-text); --ev-s: var(--ev-indigo-stripe); }
+.ev-violet { --ev-f: var(--ev-violet-fill); --ev-h: var(--ev-violet-hover); --ev-t: var(--ev-violet-text); --ev-s: var(--ev-violet-stripe); }
+.ev-pink { --ev-f: var(--ev-pink-fill); --ev-h: var(--ev-pink-hover); --ev-t: var(--ev-pink-text); --ev-s: var(--ev-pink-stripe); }
+.ev-red { --ev-f: var(--ev-red-fill); --ev-h: var(--ev-red-hover); --ev-t: var(--ev-red-text); --ev-s: var(--ev-red-stripe); }
+.ev-orange { --ev-f: var(--ev-orange-fill); --ev-h: var(--ev-orange-hover); --ev-t: var(--ev-orange-text); --ev-s: var(--ev-orange-stripe); }
+.ev-amber { --ev-f: var(--ev-amber-fill); --ev-h: var(--ev-amber-hover); --ev-t: var(--ev-amber-text); --ev-s: var(--ev-amber-stripe); }
+.ev-lime { --ev-f: var(--ev-lime-fill); --ev-h: var(--ev-lime-hover); --ev-t: var(--ev-lime-text); --ev-s: var(--ev-lime-stripe); }
+.ev-green { --ev-f: var(--ev-green-fill); --ev-h: var(--ev-green-hover); --ev-t: var(--ev-green-text); --ev-s: var(--ev-green-stripe); }
+.ev-teal { --ev-f: var(--ev-teal-fill); --ev-h: var(--ev-teal-hover); --ev-t: var(--ev-teal-text); --ev-s: var(--ev-teal-stripe); }
+.ev-cyan { --ev-f: var(--ev-cyan-fill); --ev-h: var(--ev-cyan-hover); --ev-t: var(--ev-cyan-text); --ev-s: var(--ev-cyan-stripe); }
+.ev-graphite { --ev-f: var(--ev-graphite-fill); --ev-h: var(--ev-graphite-hover); --ev-t: var(--ev-graphite-text); --ev-s: var(--ev-graphite-stripe); }
+
+/* A new event being drawn, and the copy of an event that follows the pointer while it's dragged. */
+.ev[data-lifted] { opacity: 0.35; }
+.ev-ghost {
+  pointer-events: none;
+  box-shadow: 0 0 0 1px var(--bg), 0 6px 18px -6px var(--shade, oklch(var(--shadow))), 0 2px 6px -2px var(--shade, oklch(var(--shadow)));
+  transition: top 70ms var(--ease-out), height 70ms var(--ease-out), left 70ms var(--ease-out);
+}
+html[data-dragging] { user-select: none; }
+html[data-dragging='move'] * { cursor: grabbing !important; }
+html[data-dragging^='resize'] *, html[data-dragging='create'] * { cursor: ns-resize !important; }
+/* After a press and hold: two grips to pull, big enough for a finger, drawn small. */
+.ev-handles { pointer-events: none; border-radius: 6px; box-shadow: 0 0 0 2px var(--accent); }
+.ev-handles > span { position: absolute; pointer-events: auto; touch-action: none; width: 2.75rem; height: 2.75rem; display: grid; place-items: center; }
+.ev-handles > span::after { content: ''; width: 0.75rem; height: 0.75rem; border-radius: 99px; background: var(--bg); border: 2.5px solid var(--accent); }
+.ev-handles > [data-handle='top'] { top: -1.375rem; left: -0.25rem; }
+.ev-handles > [data-handle='bottom'] { bottom: -1.375rem; right: -0.25rem; }
+.ev-draft { outline: 1.5px dashed var(--ev-s); outline-offset: -1.5px; }
+@media (hover: hover) {
+  /* The edges you can grab to change the times, shown only where a pointer can find them. */
+  .ev:not([data-cut-bottom], [data-locked]):hover::after, .ev:not([data-cut-top], [data-locked]):hover::before {
+    content: ''; position: absolute; inset-inline: 0; height: min(6px, 25%); cursor: ns-resize; z-index: 1;
+  }
+  .ev:hover::after { bottom: 0; }
+  .ev:hover::before { top: 0; }
+}

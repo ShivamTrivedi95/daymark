@@ -1,0 +1,1 @@
+{ "extends": "../tsconfig.app.json", "compilerOptions": { "tsBuildInfoFile": "../node_modules/.tmp/tsconfig.docs.tsbuildinfo", "paths": { "daymark-week/style.css": ["../packages/week/src/style.css"], "daymark-week": ["../packages/week/src/index.tsx"] } }, "include": ["src"] }

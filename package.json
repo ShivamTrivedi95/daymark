@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && npm run build:week",
+    "build:week": "node packages/week/build.mjs && vite build -c docs/vite.config.ts",
     "preview": "vite preview",
     "lint": "oxlint",
     "test": "vitest run",

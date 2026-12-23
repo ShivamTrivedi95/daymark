@@ -19,7 +19,7 @@ export const Lock = (p: P) => (<svg {...base} {...p}><rect x="3" y="7" width="10
 export const Check = (p: P) => (<svg {...base} {...p}><path d="m3.5 8.5 3 3 6-7" /></svg>)
 export const Pin = (p: P) => (<svg {...base} {...p}><path d="M8 14s4.25-3.9 4.25-7.25a4.25 4.25 0 0 0-8.5 0C3.75 10.1 8 14 8 14Z" /><circle cx="8" cy="6.75" r="1.5" /></svg>)
 export const Video = (p: P) => (<svg {...base} {...p}><rect x="1.75" y="4" width="9" height="8" rx="1.75" /><path d="m10.75 7 3.5-2v6l-3.5-2" /></svg>)
-export const Repeat = (p: P) => (<svg {...base} {...p}><path d="M3 7V6a2 2 0 0 1 2-2h7.5M10.5 2l2 2-2 2M13 9v1a2 2 0 0 1-2 2H3.5M5.5 14l-2-2 2-2" /></svg>)
+export { Repeat } from './RepeatIcon'
 
 /** The mark: a calendar page whose fold is a sunrise. */
 export const Logo = (p: P) => (
@@ -44,3 +44,5 @@ export const Notes = (p: P) => (<svg {...base} {...p}><path d="M3 4h10M3 8h10M3 
 export const Link = (p: P) => (<svg {...base} {...p}><path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.6.6M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.6-.6" /></svg>)
 export const Search = (p: P) => (<svg {...base} {...p}><circle cx="7" cy="7" r="4.25" /><path d="m10.25 10.25 3 3" /></svg>)
 export const Command = (p: P) => (<svg {...base} {...p}><path d="M6 6V4.5A1.5 1.5 0 1 0 4.5 6H6Zm0 0v4m0-4h4m-4 4H4.5A1.5 1.5 0 1 0 6 11.5V10Zm0 0h4m0 0v1.5a1.5 1.5 0 1 0 1.5-1.5H10Zm0 0V6m0 0h1.5A1.5 1.5 0 1 0 10 4.5V6Z" /></svg>)
+export const Bell = (p: P) => (<svg {...base} {...p}><path d="M4 6.75a4 4 0 0 1 8 0c0 3.25 1.25 4.25 1.25 4.25H2.75S4 10 4 6.75ZM6.75 13.25a1.35 1.35 0 0 0 2.5 0" /></svg>)
+export const Globe = (p: P) => (<svg {...base} {...p}><circle cx="8" cy="8" r="5.75" /><path d="M2.25 8h11.5M8 2.25c1.6 1.6 2.4 3.5 2.4 5.75S9.6 12.15 8 13.75C6.4 12.15 5.6 10.25 5.6 8S6.4 3.85 8 2.25Z" /></svg>)

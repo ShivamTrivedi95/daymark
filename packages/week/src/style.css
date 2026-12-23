@@ -1,0 +1,33 @@
+/* What the week needs from the page around it, so it looks the same on a page that has nothing. */
+.daymark-week {
+  /* Colours are light or dark with the page: its color-scheme, or a .dark or data-theme on any parent. */
+  /* THEME */
+  --gutter: 4.25rem;
+  --allday-row: 1.375rem;
+  --event-gap: 2px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-quick: 140ms;
+  display: block;
+  height: 100%;
+  min-height: 16rem;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 0.875rem;
+  line-height: 1.35rem;
+  -webkit-tap-highlight-color: transparent;
+}
+:is(.dark, [data-theme='dark']) .daymark-week { color-scheme: dark; }
+:is(.light, [data-theme='light']) .daymark-week { color-scheme: light; }
+.daymark-week.daymark-week.dark { color-scheme: dark; }
+.daymark-week.daymark-week.light { color-scheme: light; }
+.daymark-week > .wk-frame { display: flex; flex-direction: column; height: 100%; min-height: inherit; }
+.daymark-week .time-grid { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.daymark-week .time-grid[data-compact] { --gutter: 2.75rem; }
+.daymark-week :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.daymark-week [data-swiping] [data-slide] { translate: var(--swipe, 0); }
+.daymark-week [data-swiping='back'] [data-slide] { transition: translate 200ms var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .daymark-week { --dur-quick: 0ms; } }
+/* Daymark gets these from its own reset. */
+.daymark-week :where(*, ::before, ::after) { box-sizing: border-box; }
+.daymark-week :where(button) { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: default; }

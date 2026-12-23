@@ -54,10 +54,12 @@ test('moves an event by dragging, without opening it', async ({ page }) => {
   await page.mouse.up()
   await expect(toast(page)).toContainText('Moved')
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  const moved = (await grid(page).getByRole('button', { name: /^Design review/ }).first().boundingBox())!
   const col = (await page.locator('[data-day-col]').nth(2).boundingBox())!
-  expect(moved.x + moved.width / 2).toBeGreaterThan(col.x)
-  expect(moved.x + moved.width / 2).toBeLessThan(col.x + col.width)
+  // The block is redrawn in its new day, so ask until it's there.
+  await expect.poll(async () => {
+    const moved = await grid(page).getByRole('button', { name: /^Design review/ }).first().boundingBox()
+    return moved ? Math.floor((moved.x + moved.width / 2 - col.x) / col.width) : null
+  }).toBe(0)
 })
 
 test('edits a title in the editor', async ({ page }) => {
@@ -139,6 +141,7 @@ test('no accessibility problems in the editor and palette', async ({ page }) => 
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   await page.keyboard.press('Control+k')
+  await expect(page.getByRole('dialog').getByRole('combobox').or(page.getByRole('dialog').getByRole('textbox')).or(page.getByRole('dialog').getByRole('searchbox')).first()).toBeVisible()
   r = await new AxeBuilder({ page }).include('[role=dialog]').analyze()
   expect(r.violations.map((v) => `${v.id}: ${v.nodes[0]?.target}`)).toEqual([])
 })
