@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { layoutDay, layoutSpans } from '../src/engine/layout'
+import { layoutDay, layoutSpans, MAX_LEVEL } from '../src/engine/layout'
 import { FOREVER, type EventRow } from '../src/engine/model'
 import { expand, seriesRange } from '../src/engine/recurrence'
 import { dayBounds, msToWall, segmentOnDay, startOfWeek, wallToMs } from '../src/engine/time'
@@ -70,6 +70,28 @@ describe('overlap layout', () => {
   it('lays short events out at their visible height', () => {
     const out = byKey(layoutDay([{ key: 'a', top: 60, bottom: 65 }, { key: 'b', top: 70, bottom: 120 }], 20))
     expect(out.b).toMatchObject({ level: 0, index: 1, count: 2 })
+  })
+  it('keeps a packed day inside its column, with every event showing', () => {
+    let seed = 42
+    const rand = () => ((seed = (seed * 1664525 + 1013904223) % 2 ** 32) / 2 ** 32)
+    const items = Array.from({ length: 300 }, (_, i) => {
+      const top = Math.floor(rand() * 92) * 15
+      return { key: String(i), top, bottom: Math.min(1440, top + [15, 30, 60, 120, 180][Math.floor(rand() * 5)]) }
+    })
+    const out = layoutDay(items, 20)
+    expect(out).toHaveLength(300)
+    expect(Math.max(...out.map((p) => p.level))).toBe(MAX_LEVEL)
+    // Where week.css puts it, as a share of the day: 15% an indent.
+    const box = (p: (typeof out)[number]) => ({ l: p.level * 0.15 + ((1 - p.level * 0.15) * p.index) / p.count, w: (1 - p.level * 0.15) / p.count })
+    for (const p of out) {
+      expect(box(p).l + box(p).w).toBeLessThanOrEqual(1.0001)
+      expect(p.clear).toBeGreaterThan(0)
+      // Whatever is laid over it starts later, so its top edge always shows.
+      for (const q of out) {
+        const [a, b] = [box(p), box(q)]
+        if (q.z > p.z && q.top < p.bottom && b.l < a.l + a.w - 1e-9 && b.l + b.w > a.l + 1e-9) expect(q.top).toBeGreaterThan(p.top)
+      }
+    }
   })
   it('stacks multi-day bars without gaps', () => {
     const out = layoutSpans([{ key: 'trip', from: 1, to: 4 }, { key: 'a', from: 0, to: 1 }, { key: 'b', from: 2, to: 3 }, { key: 'c', from: 4, to: 7 }])

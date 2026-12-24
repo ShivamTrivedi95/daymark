@@ -57,12 +57,23 @@ await measure('moving between weeks (J/K)', async () => {
 await measure('switching views (D, X, W)', async () => {
   for (const k of ['d', 'x', 'w', 'd', 'w']) { await page.keyboard.press(k); await page.waitForTimeout(350) }
 })
+// Heavier than a frame allows, so it has a budget of its own: one press, one short wait.
+await measure('opening the month', async () => { await page.keyboard.press('m'); await page.waitForTimeout(1500) })
+await page.keyboard.press('w')
+await page.waitForTimeout(3000)
+// Fast is no use in the wrong place: every event has to be inside its own day.
+const outside = await page.evaluate(() => [...document.querySelectorAll('[data-day-col] .ev')].filter((e) => e.getBoundingClientRect().right > e.closest('[data-day-col]').getBoundingClientRect().right + 0.5).length)
 await browser.close()
 
 console.log(`\n${events} events, ${blocks} blocks drawn, data ready at ${Math.round(dataReady)} ms, CPU ×${throttle}`)
 const fails = []
+if (outside) fails.push(`${outside} events drawn outside their day`)
 if (dataReady > budgets.dataReadyMs) fails.push(`data ready ${Math.round(dataReady)} ms > ${budgets.dataReadyMs}`)
 for (const r of results) {
+  if (r.name === 'opening the month') {
+    if (r.worstTask > budgets.monthTaskMs) fails.push(`${r.name}: held the page up for ${r.worstTask} ms > ${budgets.monthTaskMs}`)
+    continue
+  }
   if (r.frameP95 > budgets.frameP95) fails.push(`${r.name}: p95 frame ${r.frameP95} ms > ${budgets.frameP95}`)
   if (r.longTasks > budgets.longTasksOver50ms) fails.push(`${r.name}: ${r.longTasks} long tasks (worst ${r.worstTask} ms)`)
   if (r.worstInput > budgets.worstInputMs) fails.push(`${r.name}: input took ${r.worstInput} ms > ${budgets.worstInputMs}`)

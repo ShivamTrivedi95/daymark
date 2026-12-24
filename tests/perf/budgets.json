@@ -3,6 +3,7 @@
   "frameP95": 17.5,
   "longTasksOver50ms": 0,
   "worstInputMs": 50,
+  "monthTaskMs": 150,
   "dataReadyMs": 1000,
   "initialJsGzipKB": 200,
   "cssGzipKB": 12

@@ -5,8 +5,29 @@ export type PlainDate = InstanceType<typeof Temporal.PlainDate>
 export const systemZone = () => Temporal.Now.timeZoneId()
 export const today = (tz: string) => Temporal.Now.plainDateISO(tz)
 
+/*
+  Asking the zone database about every event is what makes thousands of them slow. Days are few, so it's asked once
+  for each day's midnight, and the rest is arithmetic.
+*/
+const DAY = 86_400_000
+const offsets = new Map<string, number>()
+/** How far a day's midnight in a zone is from midnight UTC, in ms. `utc` is any moment of that day, as if in UTC. */
+export function offsetOf(utc: number, tz: string): number {
+  const date = new Date(utc).toJSON().slice(0, 10)
+  const key = date + tz
+  if (!offsets.has(key)) offsets.set(key, dateToMs(date, tz) - Date.parse(date))
+  return offsets.get(key)!
+}
+
 /** Epoch ms of a wall-clock time in a zone. Times skipped by a DST jump move forward, like every calendar app. */
 export function wallToMs(wall: string, tz: string): number {
+  // On an ordinary 24-hour day the offset can't change, so only the days the clocks change need working out in full.
+  const utc = Date.parse(`${wall}Z`)
+  // A date that doesn't exist, like 30 February, comes back as another one. Temporal turns those down.
+  if (new Date(utc).toJSON()?.startsWith(wall)) {
+    const offset = offsetOf(utc, tz)
+    if (offset === offsetOf(utc + DAY, tz)) return utc + offset
+  }
   return Temporal.PlainDateTime.from(wall).toZonedDateTime(tz, { disambiguation: 'compatible' }).epochMilliseconds
 }
 
@@ -58,17 +79,15 @@ export type DaySegment = { top: number; bottom: number; startsBefore: boolean; e
  */
 export function segmentOnDay(start: number, end: number, date: PlainDate, tz: string, bounds = dayBounds(date, tz)): DaySegment | null {
   const [d0, d1] = bounds
-  if (end <= d0 || start >= d1) {
-    // A zero-length event exactly at midnight still belongs to that day.
-    if (!(start === end && start === d0)) return null
-  }
+  // A zero-length event exactly at midnight still belongs to that day.
+  if (start >= d1 || (end <= d0 && start !== d0)) return null
   const startsBefore = start < d0
   const endsAfter = end > d1
   // On an ordinary 24-hour day the offset can't change, so minutes are plain arithmetic.
   // Only the two daylight-saving days a year need the zone database.
-  const minutes = d1 - d0 === 86_400_000 ? (ms: number) => (ms - d0) / 60_000 : (ms: number) => wallMinutes(ms, tz)
+  const minutes = d1 - d0 === DAY ? (ms: number) => (ms - d0) / 60_000 : (ms: number) => wallMinutes(ms, tz)
   const top = startsBefore ? 0 : minutes(start)
-  const bottom = endsAfter ? 1440 : end === d1 ? 1440 : Math.max(top, minutes(end))
+  const bottom = end >= d1 ? 1440 : Math.max(top, minutes(end))
   return { top, bottom, startsBefore, endsAfter }
 }
 

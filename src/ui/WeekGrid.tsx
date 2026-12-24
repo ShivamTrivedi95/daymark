@@ -69,7 +69,7 @@ const ALL = () => true
  * Blocks a day mounts per commit. A normal day fits in one; a packed one (the 2,000-event stress week) is drawn
  * nearest-first in chunks, so the browser can paint and answer input between them.
  */
-const CHUNK = 18
+const CHUNK = 12
 /** And how many more at a time once it's in view, one day per frame. */
 const MORE = 30
 
@@ -96,7 +96,6 @@ function dayLayouts(timed: Occurrence[], tz: string, least: number, focus: numbe
     if (had) return had
     const bounds = dayBounds(date, tz)
     const segs = timed.flatMap((o) => {
-      if (o.end < bounds[0] || o.start > bounds[1]) return []
       const s = segmentOnDay(o.start, o.end, date, tz, bounds)
       return s ? [{ o, s }] : []
     })

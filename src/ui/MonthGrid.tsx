@@ -2,7 +2,8 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSPr
 import { Button, Dialog, DialogTrigger, Popover } from 'react-aria-components'
 import { moveOccurrence } from '../data/mutations'
 import type { CalendarRow, Occurrence } from '../engine/model'
-import { dateToMs, dayBounds, isWeekend, monthWeeks, msToDate, type PlainDate } from '../engine/time'
+import { dayNumber, packWeek, sortByDay, type Item, type Sorted } from '../engine/month'
+import { dateToMs, dayBounds, isWeekend, monthWeeks, type PlainDate } from '../engine/time'
 import { Temporal } from '../lib/temporal'
 import type { EventColor } from '../theme/engine'
 import type { DraftInit } from './EventPanel'
@@ -33,40 +34,6 @@ type Props = {
   onOpen: (o: Occurrence, el: HTMLElement) => void
   onCreate: (init: DraftInit, tap?: boolean, el?: HTMLElement) => void
   onPickDay: (d: PlainDate) => void
-}
-
-type Item = { o: Occurrence; from: number; to: number; row: number; span: boolean; clippedStart: boolean; clippedEnd: boolean }
-
-/** Packs one week: bars first (longest first), then each day's timed events in start order into the first free line. */
-function packWeek(week: PlainDate[], occ: Occurrence[], tz: string): { items: Item[]; perDay: number[] } {
-  const first = week[0]
-  const endEx = week[6].add({ days: 1 })
-  const spans: Omit<Item, 'row'>[] = []
-  const chips: Omit<Item, 'row'>[] = []
-  for (const o of occ) {
-    const s = o.allDay ? Temporal.PlainDate.from(o.startDate!) : msToDate(o.start, tz)
-    const eEx = o.allDay ? Temporal.PlainDate.from(o.endDate!) : msToDate(Math.max(o.start, o.end - 1), tz).add({ days: 1 })
-    if (Temporal.PlainDate.compare(eEx, first) <= 0 || Temporal.PlainDate.compare(s, endEx) >= 0) continue
-    const from = Math.max(0, s.since(first).days)
-    const to = Math.min(7, eEx.since(first).days)
-    const span = o.allDay || o.end - o.start >= 86_400_000
-    if (!span && Temporal.PlainDate.compare(s, first) < 0) continue // a timed event shows on its start day only
-    ;(span ? spans : chips).push({ o, from, to: span ? to : from + 1, span, clippedStart: Temporal.PlainDate.compare(s, first) < 0, clippedEnd: Temporal.PlainDate.compare(eEx, endEx) > 0 })
-  }
-  spans.sort((a, b) => a.from - b.from || b.to - b.from - (a.to - a.from) || a.o.start - b.o.start)
-  chips.sort((a, b) => a.o.start - b.o.start || b.o.end - a.o.end)
-  const taken: boolean[][] = []
-  const free = (row: number, from: number, to: number) => { for (let d = from; d < to; d++) if (taken[row]?.[d]) return false; return true }
-  const items: Item[] = []
-  for (const it of [...spans, ...chips]) {
-    let row = 0
-    while (!free(row, it.from, it.to)) row++
-    taken[row] ??= []
-    for (let d = it.from; d < it.to; d++) taken[row][d] = true
-    items.push({ ...it, row })
-  }
-  const perDay = week.map((_, d) => items.filter((i) => i.from <= d && i.to > d).length)
-  return { items, perDay }
 }
 
 const cellOf = (m: PlainDate) => m.year * 12 + m.month - 1
@@ -102,6 +69,7 @@ export function MonthGrid(p: Props) {
     },
   })
 
+  const sorted = useMemo(() => sortByDay(p.occurrences, tz), [p.occurrences, tz])
   const byKey = useMemo(() => new Map(p.occurrences.map((o) => [o.key, o])), [p.occurrences])
   const drag = useMonthDrag(tz, p.onOpen, byKey, p.calendars)
 
@@ -122,7 +90,7 @@ export function MonthGrid(p: Props) {
               shown={cell === index}
               room={room}
               firstDay={firstDay}
-              occurrences={p.occurrences}
+              sorted={sorted}
               today={p.today}
               tz={tz}
               hour12={p.hour12}
@@ -141,12 +109,12 @@ export function MonthGrid(p: Props) {
   )
 }
 
-type MonthProps = Omit<WeekProps, 'week' | 'packed' | 'fit' | 'month'> & { cell: number; at: number; shown: boolean; room: { height: number; line: number }; firstDay: number; occurrences: Occurrence[] }
+type MonthProps = Omit<WeekProps, 'week' | 'packed' | 'fit' | 'month'> & { cell: number; at: number; shown: boolean; room: { height: number; line: number }; firstDay: number; sorted: Sorted }
 
-const Month = memo(function Month({ cell, at, shown, room, firstDay, occurrences, ...rest }: MonthProps) {
+const Month = memo(function Month({ cell, at, shown, room, firstDay, sorted, ...rest }: MonthProps) {
   const month = useMemo(() => monthOf(cell), [cell])
   const weeks = useMemo(() => monthWeeks(month, firstDay), [month, firstDay])
-  const packed = useMemo(() => weeks.map((w) => packWeek(w, occurrences, rest.tz)), [weeks, occurrences, rest.tz])
+  const packed = useMemo(() => weeks.map((w) => packWeek(dayNumber(w[0]), sorted)), [weeks, sorted])
   // Lines that fit in a cell, from its real height.
   const fit = room.height ? Math.max(1, Math.floor((room.height / weeks.length - room.line * 1.35 - 4) / room.line)) : 4
   return (
