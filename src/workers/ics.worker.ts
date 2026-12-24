@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { mapCsv, readCsv } from '../engine/csv'
 import { parseIcs } from '../engine/ics'
-import type { ParseJob } from '../data/backup'
+import type { ParseJob } from '../data/restore'
 
 /* Parsing a big export (ten years, tens of thousands of events) happens here, off the main thread. */
 const run = (job: ParseJob) =>

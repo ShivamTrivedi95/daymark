@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Button, Heading, Input, TextField } from 'react-aria-components'
 import { Popup } from './Popup'
-import { parseInWorker } from '../data/backup'
+import { parseInWorker } from '../data/restore'
 import { change } from '../data/mutations'
 import { cleanLink, fetchLink, linkMessage, LinkProblem, planFollow, type LinkError } from '../data/subscribe'
 import type { ParsedCalendar } from '../engine/ics'

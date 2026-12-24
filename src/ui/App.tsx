@@ -26,6 +26,7 @@ import { WeekGrid } from './WeekGrid'
 import { isOwn, type Occurrence } from '../engine/model'
 import { DENSITY } from '../theme/apply'
 import type { ThemeValues } from '../theme/share'
+import type { Help } from './HelpDialog'
 
 // Opened rarely, so loaded when first needed (and fetched in idle time before that).
 const loadPalette = () => import('./CommandPalette')
@@ -33,7 +34,7 @@ const loadImport = () => import('./ImportDialog')
 const CommandPalette = part(loadPalette)
 const ImportDialog = part(loadImport)
 const SubscribeDialog = part(() => import('./SubscribeDialog'))
-const ShortcutsDialog = part(() => import('./ShortcutsDialog'))
+const HelpDialog = part(() => import('./HelpDialog'))
 const SettingsDialog = part(() => import('./SettingsDialog'))
 const FreeSlots = part(() => import('./FreeSlots'))
 const CraftMeter = part(() => import('./CraftMeter'))
@@ -293,7 +294,7 @@ export function App() {
   const [quick, setQuick] = useState(false)
   const [free, setFree] = useState(false)
   const [settings, setSettingsOpen] = useState(false)
-  const [help, setHelp] = useState(false)
+  const [help, setHelp] = useState<Help | null>(null)
   const context = useMemo((): QuickContext => ({
     calendars: calendars?.filter(isOwn) ?? [], today, now, tz, hour12: s.hour12, length: s.defaultLength, reminder: s.defaultReminder,
     calendarId: ((own) => own.find((c) => c.id === s.defaultCalendar) ?? own.find((c) => c.visible) ?? own[0])(calendars?.filter(isOwn) ?? [])?.id ?? '',
@@ -335,7 +336,8 @@ export function App() {
     { id: 'craft', label: s.craft ? 'Hide the craft meter' : 'Show the craft meter', section: 'Help', run: () => setSettings({ craft: !s.craft }) },
     { id: 'settings', label: 'Settings', section: 'Help', keys: ',', run: () => setSettingsOpen(true) },
     ...(install ? [{ id: 'install', label: 'Install Daymark as an app', section: 'Help', run: install }] : []),
-    { id: 'keys', label: 'Keyboard shortcuts', section: 'Help', keys: '?', run: () => setHelp(true) },
+    { id: 'keys', label: 'Keyboard shortcuts', section: 'Help', keys: '?', run: () => setHelp('keys') },
+    { id: 'versions', label: 'Version history', section: 'Help', run: () => setHelp('versions') },
   ]
 
   // Google Calendar's keys, so people's habits carry over.
@@ -367,7 +369,7 @@ export function App() {
       else if (k === '0') nudge(0)
       else if (k === ',') setSettingsOpen(true)
       else if (k === 'z') void (e.shiftKey ? redo() : undo())
-      else if (e.key === '?') setHelp(true)
+      else if (e.key === '?') setHelp('keys')
       else if (k === '/') setPalette('search')
       else if (k === 'g') setPalette('all')
       else return
@@ -378,7 +380,7 @@ export function App() {
   }, [go, goToday, newEvent, nudge])
 
   useBack(drawer, () => setDrawer(false))
-  const sidebar = calendars && <Sidebar calendars={calendars} today={today} visible={view === 'month' ? daysFrom(month, month.daysInMonth) : view === 'agenda' || view === 'year' ? [anchor] : visible} firstDay={s.firstDay} onPick={goTo} onImport={openFile} onFollow={follow} onSettings={() => (setDrawer(false), setSettingsOpen(true))} narrow={layout === 'laptop'} />
+  const sidebar = calendars && <Sidebar calendars={calendars} today={today} visible={view === 'month' ? daysFrom(month, month.daysInMonth) : view === 'agenda' || view === 'year' ? [anchor] : visible} firstDay={s.firstDay} onPick={goTo} onImport={openFile} onFollow={follow} onSettings={() => (setDrawer(false), setSettingsOpen(true))} onVersions={() => (setDrawer(false), setHelp('versions'))} narrow={layout === 'laptop'} />
   const showsToday = view === 'month' ? today.month === month.month && today.year === month.year : visible.some((d) => d.equals(today))
   const views: View[] = phone ? [1, ...(tiny ? [] : [3 as const]), 'month', 'agenda'] : [1, 3, 7, 'month', 'agenda', 'year']
   const pickView = (v: string) => setView(/^\d$/.test(v) ? (Number(v) as ViewDays) : (v as View))
@@ -529,7 +531,7 @@ export function App() {
       <Suspense><Stay value={calendars && quick}>{(_, open) => <QuickAdd open={open} context={context} onEdit={onCreate} onClose={() => setQuick(false)} />}</Stay></Suspense>
       <Suspense><Stay value={calendars && settings}>{(_, open) => <SettingsDialog open={open} calendars={calendars!} themes={tiny} onClose={() => setSettingsOpen(false)} />}</Stay></Suspense>
       <Suspense><Stay value={calendars && free}>{(_, open) => <FreeSlots open={open} calendars={calendars!} today={today} now={now} tz={tz} onCreate={onCreate} onClose={() => setFree(false)} />}</Stay></Suspense>
-      <Suspense><Stay value={help}>{(_, open) => <ShortcutsDialog open={open} onClose={() => setHelp(false)} />}</Stay></Suspense>
+      <Suspense><Stay value={help}>{(show, open) => <HelpDialog show={show} open={open} onClose={() => setHelp(null)} />}</Stay></Suspense>
       <Suspense><Stay value={offer}>{(theme, open) => <ThemeOffer open={open} theme={theme} onDone={() => setOffer(null)} />}</Stay></Suspense>
       <Suspense><Stay value={s.craft}>{(_, open) => <CraftMeter open={open} raised={phone} />}</Stay></Suspense>
       <Toasts raised={phone} />

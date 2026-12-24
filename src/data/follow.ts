@@ -1,7 +1,7 @@
 import { systemZone } from '../engine/time'
 import { getSettings } from '../state/settings'
 import { toast } from '../state/toast'
-import { parseInWorker } from './backup'
+import { parseInWorker } from './restore'
 import { db } from './db'
 import { isDue, linkMessage, refreshCalendar } from './subscribe'
 

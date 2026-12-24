@@ -19,12 +19,13 @@ type Props = {
   onImport: () => void
   onFollow: () => void
   onSettings: () => void
+  onVersions: () => void
   narrow?: boolean
 }
 
 const menuButton = 'grid size-6 shrink-0 place-items-center rounded-md text-muted outline-none hover:bg-hover hover:text-fg data-focus-visible:ring-2 data-focus-visible:ring-focus data-pressed:bg-hover'
 
-export function Sidebar({ calendars, today, visible, firstDay, onPick, onImport, onFollow, onSettings, narrow }: Props) {
+export function Sidebar({ calendars, today, visible, firstDay, onPick, onImport, onFollow, onSettings, onVersions, narrow }: Props) {
   const [renaming, setRenaming] = useState<string | null>(null)
   const sample = calendars.filter((c) => c.source?.kind === 'sample')
 
@@ -158,7 +159,7 @@ export function Sidebar({ calendars, today, visible, firstDay, onPick, onImport,
             kind="list"
             label="Settings, import and export"
             close={close}
-            onAction={(k) => (k === 'export' ? void exportCalendars() : k === 'backup' ? void downloadBackup() : k === 'settings' ? onSettings() : k === 'follow' ? onFollow() : onImport())}
+            onAction={(k) => (k === 'export' ? void exportCalendars() : k === 'backup' ? void downloadBackup() : k === 'settings' ? onSettings() : k === 'versions' ? onVersions() : k === 'follow' ? onFollow() : onImport())}
             items={[
               { id: 'import', label: 'Import a calendar (.ics, .csv)…' },
               { id: 'follow', label: 'Follow a calendar link…' },
@@ -166,6 +167,7 @@ export function Sidebar({ calendars, today, visible, firstDay, onPick, onImport,
               { id: 'backup', label: 'Download a backup (.json)', separatorBefore: true },
               { id: 'restore', label: 'Restore a backup…' },
               { id: 'settings', label: 'Settings', hint: ',', separatorBefore: true },
+              { id: 'versions', label: 'Version history' },
             ]}
           />
         )}>

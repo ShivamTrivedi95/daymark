@@ -1,5 +1,7 @@
 @import '@fontsource-variable/inter/index.css';
 @import 'tailwindcss';
+/* Ordinary words in the code that Tailwind would turn into styles nobody uses. */
+@source not inline('table resize shadow visible transition');
 @import './ui/week.css' layer(components);
 
 /*

@@ -71,7 +71,7 @@ A busy real week has 50 to 150 events. At 300, every run stays inside the budget
 
 - **JavaScript:** 200 KB gzipped on a first visit (budget 200 KB), plus 12 KB of CSS. The editor, menus, ⌘K, settings, themes, free slots, import and the agenda, month and year views load only when first used.
 - **Accessibility:** axe finds no problems in light or dark, on desktop or phone, including the editor, ⌘K, search, quick add, settings, agenda, year, the theme editor, free slots, following a link and the component's guide.
-- **Tests:** 216 unit tests (following links and keeping up with them, the proxy and what it refuses, the component's inputs, themes and their links, contrast as shown on screen, free time, dates, overlaps, repeats and splitting them, import, export, storage, undo, typed times, dates and events, reminders, search) and 121 browser tests (swiping through days and months with nothing blank, every dialog animating in and out, recovering when an update lands mid-visit, the editor opening in the middle, following a link, one the browser really refuses, the component on its own, making and sharing themes, zoom, swipes and pinches, emulated folding screens, drawing, dragging, editing, undoing, every view, ⌘K, search, quick add, time zones, importing and exporting, a reminder ringing, and opening offline, updating and receiving a shared file as an installed app).
+- **Tests:** 229 unit tests (following links and keeping up with them, the proxy and what it refuses, the component's inputs, themes and their links, contrast as shown on screen, free time, dates, overlaps, repeats and splitting them, import, export, storage, undo, typed times, dates and events, reminders, search) and 130 browser tests (swiping through days and months with nothing blank, every dialog animating in and out, recovering when an update lands mid-visit, the editor opening in the middle, following a link, one the browser really refuses, the component on its own, making and sharing themes, zoom, swipes and pinches, emulated folding screens, drawing, dragging, editing, undoing, every view, ⌘K, search, quick add, time zones, importing and exporting, a reminder ringing, and opening offline, updating and receiving a shared file as an installed app).
 
 ## Plan
 
@@ -82,6 +82,18 @@ A busy real week has 50 to 150 events. At 300, every run stays inside the budget
 | 2. Daily driver ✓ | "This and following" for repeats, time zones, reminders, search, quick add, agenda and year views, CSV import, install as an app |
 | 3. Make it yours ✓ | Theme editor and theme links, density and zoom, foldable hinge layout, touch and pen polish, "find a free slot" |
 | 4. For other builders ✓ | Follow calendar links, an optional proxy, the week view as an installable React component |
+
+## Versions
+
+| | | What changed |
+|---|---|---|
+| 0.4.1 | 24 Dec 2026 | A version history in the app |
+| 0.4.0 | 24 Dec 2026 | Endless sideways swiping, dialogs that animate out, a phone tab bar, recovery from updates. Packed days stay in their column |
+| 0.3.0 | 23 Dec 2026 | Quick add, search, time zones, reminders, agenda and year views, your own theme, free slots, offline use, and the week view as a React component |
+| 0.2.0 | 22 Dec 2026 | Drag to create, move and resize. The editor, undo, month view, command menu, import and export |
+| 0.1.0 | 22 Dec 2026 | Day, 3-day and week views, readable overlaps, repeats that survive the clock change, themes |
+
+Open the menu under your calendars, or type "version" in the command menu to read the full list in the app. I numbered the first four afterwards, from the commit history.
 
 ## Built with AI
 
