@@ -1,10 +1,12 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { settled } from './settled'
 
 async function open(page: Page) {
   await page.addInitScript(() => localStorage.setItem('daymark:settings', JSON.stringify({ mode: 'dark', firstDay: 1, hour12: true })))
   await page.goto('/')
   await page.getByTestId('grid').locator('[data-day-col] button').first().waitFor()
+  await settled(page)
 }
 
 /** The centre of a time slot in a day column: `day` 0–6, `hour` in the day. */
@@ -169,6 +171,7 @@ test.describe('the editor opens in the middle', () => {
       await page.setViewportSize({ width: 1280, height })
       await page.goto('/')
       await page.locator('[data-day-col] .ev').first().waitFor()
+      await settled(page)
       const col = (await page.locator('[data-day-col]').last().boundingBox())!
       // The gap beside the events in the last column, near the bottom of the window.
       await page.mouse.click(col.x + col.width - 3, height - 12)
@@ -178,6 +181,7 @@ test.describe('the editor opens in the middle', () => {
     test(`on a double click in ${view} view, and gives focus back`, async ({ page }) => {
       await page.goto('/')
       await page.locator('[data-day-col] .ev').first().waitFor()
+      await settled(page)
       if (view === 'month') await page.keyboard.press('m')
       const event = page.locator(view === 'month' ? '[data-month-item]' : '[data-day-col] .ev', { hasText: 'Standup' }).first()
       await event.dblclick()
@@ -187,8 +191,21 @@ test.describe('the editor opens in the middle', () => {
       await expect(page.getByRole('dialog')).toHaveCount(0)
       if (view === 'week') await expect(event).toBeFocused()
     })
+  test('and still gives focus back on a slow device', async ({ page }) => {
+    await open(page)
+    const event = page.locator('[data-day-col] .ev', { hasText: 'Standup' }).first()
+    await event.dblclick()
+    await expect(editor(page).getByRole('textbox', { name: 'Title' })).toHaveValue('Standup')
+    // Closing takes longer than the app expects it to.
+    await page.addStyleTag({ content: '[data-exiting], [data-exiting] * { animation-duration: 1s !important; }' })
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(event).toBeFocused()
+  })
   test('from the details, with E', async ({ page }) => {
     await page.goto('/')
+    await page.locator('[data-day-col] .ev').first().waitFor()
+    await settled(page)
     await page.locator('[data-day-col] .ev', { hasText: 'Standup' }).first().click()
     await page.getByRole('dialog', { name: 'Standup' }).waitFor()
     await page.keyboard.press('e')

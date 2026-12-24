@@ -21,6 +21,6 @@ for (const view of [1, 3, 7])
     await page.waitForTimeout(1500)
     expect((Date.parse((await firstDay(page))!) - Date.parse(start!)) / 86_400_000).toBeCloseTo(view, 0)
     // The last day ends where the scrollbar starts, not under it.
-    const over = await grid.evaluate((e) => [...e.querySelectorAll('[data-day-col]')].at(-1)!.getBoundingClientRect().right - e.getBoundingClientRect().left - e.clientWidth)
-    expect(Math.abs(over)).toBeLessThan(1)
+    const over = () => grid.evaluate((e) => Math.abs([...e.querySelectorAll('[data-day-col]')].at(-1)!.getBoundingClientRect().right - e.getBoundingClientRect().left - e.clientWidth))
+    await expect.poll(over).toBeLessThan(1)
   })

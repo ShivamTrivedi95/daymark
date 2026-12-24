@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { settled } from './settled'
 
 const PHONE = { width: 390, height: 844 }
 
@@ -9,6 +10,7 @@ async function open(page: Page, settings: Record<string, unknown> = {}, hash = '
   }, settings)
   await page.goto('/' + hash)
   await page.locator('[data-testid=grid] [data-day-col] button').first().waitFor()
+  await settled(page)
 }
 const grid = (page: Page) => page.getByTestId('grid')
 const toast = (page: Page) => page.getByRole('status')

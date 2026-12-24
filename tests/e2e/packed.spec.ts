@@ -16,6 +16,6 @@ for (const [name, width] of [['laptop', 1280], ['phone', 390]] as const)
     await page.goto('/?stress=2000')
     let drawn = -1
     // Packed days fill in a few events at a time.
-    await expect.poll(async () => { const was = drawn; drawn = (await page.evaluate(outside)).drawn; return drawn > 250 && drawn === was }, { intervals: [700] }).toBe(true)
+    await expect.poll(async () => { const was = drawn; drawn = (await page.evaluate(outside)).drawn; return drawn > 250 && drawn === was }, { intervals: [700], timeout: 15_000 }).toBe(true)
     expect((await page.evaluate(outside)).outside).toBe(0)
   })

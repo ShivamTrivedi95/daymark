@@ -1,10 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
+import { settled } from './settled'
 
 /* Swiping through time, and how popups come and go. */
 
 async function open(page: Page) {
   await page.goto('/')
   await page.locator('[data-day-col] .ev').first().waitFor()
+  await settled(page)
   await expect(page.locator('.wk-stop').nth(2)).toBeAttached() // The days either side are in.
 }
 const firstDay = async (page: Page) => Date.parse((await page.locator('[data-day-col]').first().getAttribute('aria-label'))!) / 86_400_000

@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { settled } from './settled'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
@@ -18,6 +19,7 @@ const serve = (page: Page, body: () => string) => page.route(LINK, (r) => r.fulf
 async function start(page: Page, path = '/') {
   await page.goto(path)
   await page.getByTestId('grid').locator('[data-day-col] button').first().waitFor()
+  await settled(page)
 }
 async function follow(page: Page) {
   await start(page, `/#follow=${encodeURIComponent(LINK.replace('https', 'webcal'))}`)

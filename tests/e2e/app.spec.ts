@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { settled } from './settled'
 
 // Every width from a 320 px phone to a 3840 px 4K screen that the layout changes at, plus common devices.
 const SIZES: [number, number, string][] = [
@@ -13,6 +14,7 @@ async function open(page: Page, mode: 'light' | 'dark' = 'dark') {
   await page.addInitScript((m) => localStorage.setItem('daymark:settings', JSON.stringify({ mode: m, firstDay: 1, hour12: true })), mode)
   await page.goto('/')
   await page.getByTestId('grid').locator('[data-day-col] button').first().waitFor()
+  await settled(page)
 }
 
 for (const [w, h, name] of SIZES)

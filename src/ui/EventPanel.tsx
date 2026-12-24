@@ -163,13 +163,17 @@ export function EventPanel({ state, anchor, calendars, tz, hour12, firstDay, she
   const row = useLiveQuery(() => (o ? db.events.get(o.eventId) : undefined), [o?.eventId])
   const calendar = calendars.find((c) => c.id === o?.calendarId)
   const close = () => (onChange(null), onDraft(null))
-  const onOpenChange = (v: boolean) => !v && close()
   const editing = shown?.kind === 'edit'
   // Editing usually starts from the details, which are gone by the time it ends, so focus goes back to the event itself.
   useEffect(() => {
     if (state) return
-    const id = setTimeout(() => document.activeElement === document.body && (anchor.current as HTMLElement | null)?.focus({ preventScroll: true }), 300)
-    return () => clearTimeout(id)
+    // On a slow device it's still animating out, with focus inside, long after it should have gone.
+    const id = setInterval(() => {
+      if (document.querySelector('[data-exiting]')) return
+      clearInterval(id)
+      if (document.activeElement === document.body) (anchor.current as HTMLElement | null)?.focus({ preventScroll: true })
+    }, 300)
+    return () => clearInterval(id)
   }, [state, anchor])
   const label = editing ? (o ? `Edit ${o.title || 'event'}` : 'New event') : (o?.title ?? 'Event')
 
@@ -196,7 +200,7 @@ export function EventPanel({ state, anchor, calendars, tz, hour12, firstDay, she
     <Popover
       triggerRef={anchor}
       isOpen={!!state}
-      onOpenChange={onOpenChange}
+      onOpenChange={close}
       placement="end top"
       offset={8}
       // Clicking another event while one is open should open that one, not just close this one.
